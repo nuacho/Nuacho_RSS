@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RSS Reader</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📰</text></svg>">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <h1>📰 RSS Reader</h1>
+
+      <form id="add-form" autocomplete="off">
+        <input id="new-url" type="text" inputmode="url" spellcheck="false"
+               placeholder="Ссылка на RSS-поток" required>
+        <button type="submit" id="add-btn">Добавить</button>
+      </form>
+
+      <div class="sidebar-title">Источники</div>
+      <div id="source-list" class="source-list"></div>
+    </aside>
+
+    <main>
+      <div id="status" class="status" hidden></div>
+
+      <section id="feed-info" hidden>
+        <div class="feed-header">
+          <h2 id="feed-title"></h2>
+          <button type="button" id="mark-all-read" class="mark-all-btn" hidden
+                  title="Отметить все посты открытого потока прочитанными">
+            Пометить всё как прочитанное
+          </button>
+        </div>
+        <p id="feed-description"></p>
+        <a id="feed-link" href="#" target="_blank" rel="noopener noreferrer" hidden></a>
+        <div id="post-count" class="post-count"></div>
+      </section>
+
+      <div id="posts" class="posts"></div>
+
+      <footer>
+        Простой RSS reader на Node.js · поддержка RSS 2.0 / RSS 1.0 / Atom
+      </footer>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

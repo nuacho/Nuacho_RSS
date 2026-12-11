@@ -1,0 +1,224 @@
+'use strict';
+
+// Разбор RSS 2.0 / RSS 1.0 (RDF) / Atom без внешних зависимостей.
+// parseFeed(xml, baseUrl) -> { feed: {title, link, description}, posts: [...] }
+
+const NAMED_ENTITIES = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
+  nbsp: '\u00a0', copy: '\u00a9', reg: '\u00ae', trade: '\u2122',
+  hellip: '\u2026', mdash: '\u2014', ndash: '\u2013',
+  laquo: '\u00ab', raquo: '\u00bb',
+};
+
+function decodeEntities(text) {
+  if (!text) return '';
+  return text.replace(/&(#[xX]?[0-9a-fA-F]+|[a-zA-Z]+);/g, (m, e) => {
+    if (e[0] === '#') {
+      const hex = e[1] === 'x' || e[1] === 'X';
+      const code = parseInt(hex ? e.slice(2) : e.slice(1), hex ? 16 : 10);
+      if (Number.isFinite(code) && code > 0 && code <= 0x10ffff) {
+        try { return String.fromCodePoint(code); } catch { return m; }
+      }
+      return m;
+    }
+    const named = NAMED_ENTITIES[e.toLowerCase()];
+    return named !== undefined ? named : m;
+  });
+}
+
+function stripCdata(v) {
+  const t = v.trim();
+  const m = t.match(/^<!\[CDATA\[([\s\S]*?)\]\]>$/);
+  return m ? m[1] : t;
+}
+
+function stripHtml(html) {
+  if (!html) return '';
+  return decodeEntities(
+    html
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+  ).replace(/\s+/g, ' ').trim();
+}
+
+// Первый тег вида <tag attrs>...</tag> -> текст без CDATA, с декодом сущностей
+function tagText(block, tag) {
+  const re = new RegExp('<' + tag + '(?:\\s[^<>]*?)?>([\\s\\S]*?)</' + tag + '\\s*>', 'i');
+  const m = block.match(re);
+  return m ? decodeEntities(stripCdata(m[1])) : null;
+}
+
+function extractBlocks(xml, tag) {
+  const re = new RegExp('<' + tag + '(?:\\s[^<>]*?)?>([\\s\\S]*?)</' + tag + '\\s*>', 'gi');
+  const out = [];
+  let m;
+  while ((m = re.exec(xml)) !== null) out.push(m[1]);
+  return out;
+}
+
+function resolveUrl(url, base) {
+  if (!base) return url;
+  try { return new URL(url, base).href; } catch { return url; }
+}
+
+function extractLink(block, base) {
+  // Atom: <link href="..." rel="alternate"/>
+  const re = /<link\s+([^>]*?)\/?\s*>/gi;
+  let m, first = null;
+  while ((m = re.exec(block)) !== null) {
+    const attrs = m[1];
+    const href = attrs.match(/href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    if (!href) continue;
+    const url = decodeEntities(href[1] ?? href[2] ?? href[3] ?? '');
+    if (!url) continue;
+    const relM = attrs.match(/rel\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+    const rel = relM ? relM[1].toLowerCase() : '';
+    if (rel === '' || rel === 'alternate') return resolveUrl(url, base);
+    if (first === null) first = url;
+  }
+  // RSS: <link>https://...</link>
+  const text = tagText(block, 'link');
+  if (text && /^[a-z][a-z0-9+.-]*:/i.test(text.trim())) return resolveUrl(text.trim(), base);
+  return first ? resolveUrl(first, base) : null;
+}
+
+function extractDate(block) {
+  const raw = tagText(block, 'pubDate') ?? tagText(block, 'dc:date')
+    ?? tagText(block, 'published') ?? tagText(block, 'updated') ?? tagText(block, 'date');
+  if (!raw) return { date: null, ts: null };
+  const ts = Date.parse(raw);
+  return { date: raw.trim(), ts: Number.isNaN(ts) ? null : ts };
+}
+
+function extractAuthor(block) {
+  const dc = tagText(block, 'dc:creator') ?? tagText(block, 'creator');
+  if (dc) return stripHtml(dc);
+  const author = tagText(block, 'author');
+  if (!author) return null;
+  const name = tagText(author, 'name');
+  return stripHtml(name || author) || null;
+}
+
+function extractContent(block) {
+  for (const tag of ['content:encoded', 'content', 'description', 'summary']) {
+    const v = tagText(block, tag);
+    if (v && v.trim()) return v.trim();
+  }
+  return '';
+}
+
+const IMG_EXT_RE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)(\?|#|$)/i;
+
+/** Значение атрибута name="..." из строки атрибутов тега.
+ *  Граница слева (?<![\w-]) — чтобы не путать src с data-src, url с original-url и т.п. */
+function attrValue(attrs, name) {
+  const m = attrs.match(new RegExp('(?<![\\w-])' + name + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s>]+))', 'i'));
+  return m ? decodeEntities(m[1] ?? m[2] ?? m[3] ?? '') : null;
+}
+
+/**
+ * Первое изображение поста: <enclosure type="image/...">,
+ * <media:content>/<media:thumbnail>, либо первый <img src> в тексте.
+ */
+function extractImage(block, base) {
+  let m;
+  // 1) RSS enclosure
+  const encRe = /<enclosure\s+([^>]*?)\/?\s*>/gi;
+  while ((m = encRe.exec(block)) !== null) {
+    const url = attrValue(m[1], 'url');
+    if (!url) continue;
+    const type = (attrValue(m[1], 'type') || '').toLowerCase();
+    if (type.startsWith('image/') || (!type && IMG_EXT_RE.test(url))) return resolveUrl(url, base);
+  }
+  // 2) media:content / media:thumbnail
+  for (const tag of ['media:content', 'media:thumbnail']) {
+    const re = new RegExp('<' + tag + '\\s+([^>]*?)\\/?\\s*>', 'gi');
+    while ((m = re.exec(block)) !== null) {
+      const url = attrValue(m[1], 'url');
+      if (!url) continue;
+      const type = (attrValue(m[1], 'type') || '').toLowerCase();
+      const medium = (attrValue(m[1], 'medium') || '').toLowerCase();
+      if (type.startsWith('image/') || medium === 'image' || IMG_EXT_RE.test(url)) return resolveUrl(url, base);
+    }
+  }
+  // 3) первый <img> в теле поста (src, либо data-src у ленивых картинок)
+  const imgRe = /<img\b[^>]*>/gi;
+  const content = extractContent(block);
+  while ((m = imgRe.exec(content)) !== null) {
+    let src = attrValue(m[0], 'src');
+    if (!src || src.startsWith('data:')) src = attrValue(m[0], 'data-src');
+    if (src && !src.startsWith('data:')) return resolveUrl(src, base);
+  }
+  // 4) <image><url>...</url></image> внутри поста (встречается в отдельных фиды)
+  const imageTag = block.match(/<image(?:\s[^<>]*?)?>([\s\S]*?)<\/image\s*>/i);
+  if (imageTag) {
+    const u = tagText(imageTag[1], 'url');
+    if (u && /^[a-z][a-z0-9+.-]*:/i.test(u.trim())) return resolveUrl(u.trim(), base);
+  }
+  return null;
+}
+
+function makeExcerpt(text, max = 400) {
+  if (!text) return '';
+  if (text.length <= max) return text;
+  return text.slice(0, max).replace(/\s+\S*$/, '') + '…';
+}
+
+function parseFeed(xml, baseUrl) {
+  if (typeof xml !== 'string' || !xml.trim()) throw new Error('пустой ответ');
+
+  // Блоки постов: <item> (RSS) или <entry> (Atom)
+  let blocks = extractBlocks(xml, 'item');
+  if (blocks.length === 0) blocks = extractBlocks(xml, 'entry');
+
+  // Метаданные канала: ищем внутри <channel>, иначе берём начало документа
+  const ch = xml.match(/<channel(?:\s[^<>]*?)?>([\s\S]*?)<\/channel\s*>/i);
+  const meta = ch ? ch[1] : xml;
+  let feedTitle = tagText(meta, 'title');
+  const feedDescription = tagText(meta, 'description') ?? tagText(meta, 'subtitle');
+  const feedLink = extractLink(meta, baseUrl);
+
+  const posts = blocks.map((block, i) => {
+    const rawTitle = tagText(block, 'title');
+    const title = rawTitle ? stripHtml(rawTitle) : null;
+    let link = extractLink(block, baseUrl);
+    if (!link && !ch) link = tagText(block, 'id'); // Atom: <id> как запасной вариант
+    if (link) link = resolveUrl(link, baseUrl);
+    const content = extractContent(block);
+    const { date, ts } = extractDate(block);
+    return {
+      title: title || (link ? link : '(без названия #' + (i + 1) + ')'),
+      link: link || null,
+      image: extractImage(block, baseUrl),
+      date, ts,
+      author: extractAuthor(block),
+      excerpt: makeExcerpt(stripHtml(content)),
+      content: content.length > 30000 ? content.slice(0, 30000) + '…' : content,
+    };
+  });
+
+  // Сортировка: свежие сверху, посты без даты — в конец
+  posts
+    .map((p, i) => ({ p, i }))
+    .sort((a, b) => {
+      if (a.p.ts === null && b.p.ts === null) return a.i - b.i;
+      if (a.p.ts === null) return 1;
+      if (b.p.ts === null) return -1;
+      return b.p.ts - a.p.ts || a.i - b.i;
+    })
+    .forEach((x, idx) => { posts[idx] = x.p; });
+
+  if (!feedTitle && posts.length) feedTitle = posts[0].title;
+
+  return {
+    feed: {
+      title: feedTitle || baseUrl || 'Без названия',
+      link: feedLink || null,
+      description: feedDescription ? stripHtml(feedDescription) : null,
+    },
+    posts,
+  };
+}
+
+module.exports = { parseFeed, decodeEntities, stripHtml, makeExcerpt };

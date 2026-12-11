@@ -1,0 +1,434 @@
+:root {
+  --bg: #f6f7f9;
+  --card: #ffffff;
+  --text: #1c2128;
+  --muted: #6a737d;
+  --accent: #2563eb;
+  --accent-soft: #eff4ff;
+  --border: #e2e5e9;
+  --error-bg: #fdecec;
+  --error-text: #b42318;
+  --unread-bg: #dbeafe; /* голубоватый фон непрочитанного поста */
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14161a;
+    --card: #1d2026;
+    --text: #e6e8eb;
+    --muted: #9aa2ad;
+    --accent: #6f9dff;
+    --accent-soft: #1c2433;
+    --border: #2c313a;
+    --error-bg: #3a1d1d;
+    --error-text: #ff9d95;
+    --unread-bg: #24364f;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.55;
+}
+
+/* ---------- Раскладка: столбик слева, фиды справа ---------- */
+
+.layout {
+  display: flex;
+  min-height: 100vh;
+  max-width: 1200px;
+  margin: 0 auto;
+}
+
+.sidebar {
+  flex: 0 0 280px;
+  padding: 20px 14px;
+  border-right: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
+}
+
+main {
+  flex: 1;
+  min-width: 0;
+  padding: 20px 24px 40px;
+}
+
+@media (max-width: 760px) {
+  .layout { flex-direction: column; }
+  .sidebar {
+    position: static;
+    height: auto;
+    flex: none;
+    width: 100%;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+}
+
+/* ---------- Боковая панель ---------- */
+
+h1 {
+  margin: 0 0 14px;
+  font-size: 20px;
+}
+
+#add-form {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 18px;
+}
+
+#new-url {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  outline: none;
+}
+
+#new-url:focus { border-color: var(--accent); }
+
+#add-btn {
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--accent);
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+#add-btn:hover { filter: brightness(1.08); }
+
+.sidebar-title {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+
+.source-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.source {
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+}
+
+.source:hover { background: var(--accent-soft); }
+
+.source.active {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.source-name {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  font-size: 14px;
+  text-align: left;
+  color: var(--text);
+  background: none;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.source.active .source-name {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.source-remove {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  margin-right: 6px;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--muted);
+  background: none;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.source:hover .source-remove,
+.source.active .source-remove { opacity: 1; }
+
+.source-remove:hover {
+  color: var(--error-text);
+  background: var(--error-bg);
+}
+
+.source-rename {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  margin-right: 2px;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--muted);
+  background: none;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.source:hover .source-rename,
+.source.active .source-rename { opacity: 1; }
+
+.source-rename:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* Поле инлайн-переименования источника */
+.source-rename-input {
+  flex: 1;
+  min-width: 0;
+  margin: 4px 6px 4px 4px;
+  padding: 5px 8px;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  outline: none;
+}
+
+/* Непрочитанные источники: жирное имя + счётчик новых постов */
+.source-name.unread,
+.source.active .source-name.unread { font-weight: 700; }
+
+.source-count { color: var(--accent); }
+
+/* Баннер «N новых постов» над списком открытого фида */
+.new-posts-banner {
+  display: block;
+  width: 100%;
+  margin-bottom: 12px;
+  padding: 10px 16px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: center;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px dashed var(--accent);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.new-posts-banner[hidden] { display: none; }
+
+.new-posts-banner:hover { border-style: solid; }
+
+/* ---------- Шапка фида ---------- */
+
+.status {
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+
+.status.info {
+  color: var(--muted);
+  background: var(--card);
+  border: 1px solid var(--border);
+}
+
+.status.error {
+  color: var(--error-text);
+  background: var(--error-bg);
+  border: 1px solid transparent;
+}
+
+#feed-info { margin-bottom: 18px; }
+
+/* Шапка открытого фида: слева название, справа «пометить всё как прочитанное» */
+.feed-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.mark-all-btn {
+  flex: none;
+  margin-top: 3px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mark-all-btn:hover { border-color: var(--accent); }
+.mark-all-btn[hidden] { display: none; }
+
+#feed-title {
+  margin: 0 0 4px;
+  font-size: 20px;
+}
+
+#feed-title a { color: inherit; text-decoration: none; }
+#feed-title a:hover { color: var(--accent); }
+
+#feed-description {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+#feed-link {
+  font-size: 13px;
+  color: var(--accent);
+  word-break: break-all;
+}
+
+.post-count {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ---------- Посты ---------- */
+
+.posts {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.post {
+  display: flex;
+  gap: 14px;
+  padding: 14px 16px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+/* Непрочитанный пост — голубой фон; после клика становится обычным (белым) */
+.post.post-new { background: var(--unread-bg); }
+
+.thumb {
+  flex: 0 0 140px;
+  align-self: flex-start;
+}
+
+.thumb img {
+  display: block;
+  width: 140px;
+  height: 94px;
+  object-fit: cover;
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.post-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.post h3 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.post h3 a {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.post h3 a:hover { color: var(--accent); }
+
+.meta {
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+
+.excerpt {
+  margin: 0;
+  font-size: 14px;
+}
+
+.toggle {
+  margin-top: 10px;
+  padding: 5px 12px;
+  font-size: 13px;
+  color: var(--accent);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.toggle:hover { border-color: var(--accent); }
+
+.content {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+  font-size: 14px;
+  overflow-wrap: break-word;
+}
+
+.content img {
+  max-width: 100%;
+  height: auto;
+}
+
+.content pre {
+  overflow-x: auto;
+  background: var(--bg);
+  padding: 10px;
+  border-radius: 8px;
+}
+
+@media (max-width: 560px) {
+  .post { flex-direction: column; }
+  .thumb { flex: none; }
+  .thumb img { width: 100%; height: 160px; }
+}
+
+footer {
+  margin-top: 32px;
+  font-size: 12px;
+  color: var(--muted);
+}

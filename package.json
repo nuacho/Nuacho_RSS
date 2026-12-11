@@ -1,0 +1,13 @@
+{
+  "name": "rss-reader",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Простой RSS reader на чистом Node.js (RSS 2.0 / RSS 1.0 / Atom)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
