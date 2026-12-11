@@ -221,4 +221,7 @@ function parseFeed(xml, baseUrl) {
   };
 }
 
-module.exports = { parseFeed, decodeEntities, stripHtml, makeExcerpt };
+// Экспорт: Node (server.js) и браузер (Android APK — файл подключён через <script>)
+const PARSER_API = { parseFeed, decodeEntities, stripHtml, makeExcerpt };
+if (typeof module !== 'undefined' && module.exports) module.exports = PARSER_API;
+if (typeof window !== 'undefined') window.RSSParser = PARSER_API;

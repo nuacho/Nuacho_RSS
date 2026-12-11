@@ -18,6 +18,8 @@ const { extractArticle, extractPreviewImage } = require('./articleExtractor');
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
 const PUBLIC_DIR = path.join(__dirname, 'public');
+// Файлы парсеров лежат в корне проекта; они нужны и фронтенду (Android APK разбирает потоки в приложении)
+const ROOT_JS_FILES = new Set(['feedParser.js', 'articleExtractor.js']);
 
 const CACHE_TTL_MS = 5 * 60 * 1000;      // кэш чужих потоков на 5 минут
 const FETCH_TIMEOUT_MS = 15 * 1000;     // таймаут запроса к потоку
@@ -277,8 +279,10 @@ async function serveStatic(req, res, pathname) {
     return;
   }
   if (rel === '/' || rel === '') rel = '/index.html';
-  const filePath = path.resolve(PUBLIC_DIR, rel.replace(/^\/+/, ''));
-  if (!filePath.startsWith(PUBLIC_DIR + path.sep)) {
+  const clean = rel.replace(/^\/+/, '');
+  const isRootJs = ROOT_JS_FILES.has(clean); // разрешённые файлы из корня проекта
+  const filePath = isRootJs ? path.resolve(__dirname, clean) : path.resolve(PUBLIC_DIR, clean);
+  if (!isRootJs && !filePath.startsWith(PUBLIC_DIR + path.sep)) {
     sendJson(res, 403, { error: 'Доступ запрещён' });
     return;
   }

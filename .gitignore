@@ -2,3 +2,7 @@ node_modules/
 npm-debug.log*
 .DS_Store
 Thumbs.db
+
+# Android: артефакты сборки и debug-ключ (генерируются при сборке)
+android/build/
+android/debug.keystore

@@ -32,7 +32,14 @@
         <button type="submit" id="add-btn">Добавить</button>
       </form>
 
-      <div class="sidebar-title">Источники</div>
+      <div class="sidebar-title">
+        <span>Источники</span>
+        <span class="sidebar-actions">
+          <button type="button" id="export-subs" class="icon-btn" title="Экспортировать подписки в файл">⬇</button>
+          <button type="button" id="import-subs" class="icon-btn" title="Импортировать подписки из файла">⬆</button>
+        </span>
+      </div>
+      <input type="file" id="import-file" accept=".json,application/json" hidden>
       <div id="source-list" class="source-list"></div>
     </aside>
 
@@ -60,6 +67,8 @@
     </main>
   </div>
 
+  <script src="/feedParser.js"></script>
+  <script src="/articleExtractor.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

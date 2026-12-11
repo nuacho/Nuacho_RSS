@@ -41,6 +41,10 @@ function applyTheme(theme) {
   themeBtn.textContent = dark ? '☀️' : '🌙';
   themeBtn.title = dark ? 'Светлая тема' : 'Тёмная тема';
   themeBtn.setAttribute('aria-label', themeBtn.title);
+  // В APK статус-бар красим под тему (в браузере моста нет — просто пропускаем)
+  if (window.AndroidBridge && typeof window.AndroidBridge.setStatusBar === 'function') {
+    try { window.AndroidBridge.setStatusBar(dark); } catch (e) { /* не критично */ }
+  }
 }
 
 themeBtn.addEventListener('click', () => {
@@ -50,6 +54,63 @@ themeBtn.addEventListener('click', () => {
 });
 
 applyTheme(document.documentElement.getAttribute('data-theme') || 'light');
+
+/* ---------- Режим API: сервер (десктоп) или нативный мост (Android APK) ----------
+   В APK тот же фронтенд лежит в assets, а вместо сервера его заменяет нативный
+   прокси: запросы к /native/raw?url=... перехватывает MainActivity и отдаёт
+   содержимое страницы. Разбирают потоки парсеры из <script> (RSSParser / RSSArticle). */
+
+const NATIVE = typeof window.AndroidBridge !== 'undefined';
+const MAX_POSTS = 100; // как на сервере: показываем не больше этого числа постов
+
+/** Единый вызов API: { ok, status, data } — для сервера и для Android одинаково */
+async function fetchApi(kind, target) {
+  if (NATIVE) {
+    try {
+      return { ok: true, status: 200, data: await nativeApi(kind, target) };
+    } catch (err) {
+      return { ok: false, status: err.status || 0, data: { error: err.message } };
+    }
+  }
+  const resp = await fetch('/api/' + kind + '?url=' + encodeURIComponent(target));
+  const data = await resp.json().catch(() => ({ error: 'Сервер вернул не JSON' }));
+  return { ok: resp.ok, status: resp.status, data };
+}
+
+/** Android: тянет содержимое через нативный прокси и разбирает его в приложении */
+async function nativeApi(kind, target) {
+  const http = /^https?:\/\//i.test(target);
+  let text;
+  if (http) {
+    const resp = await fetch('/native/raw?url=' + encodeURIComponent(target));
+    if (!resp.ok) {
+      throw Object.assign(new Error('Источник ответил ошибкой: ' + resp.status), { status: resp.status });
+    }
+    text = await resp.text();
+  } else {
+    // Локальный файл внутри приложения (например, /sample.xml)
+    const resp = await fetch(target);
+    if (!resp.ok) throw Object.assign(new Error('Локальный файл не найден: ' + target), { status: 404 });
+    text = await resp.text();
+  }
+
+  if (kind === 'feed') {
+    let result;
+    try {
+      result = window.RSSParser.parseFeed(text, http ? target : null);
+    } catch (err) {
+      throw Object.assign(new Error('Не удалось разобрать поток: ' + err.message), { status: 422 });
+    }
+    if (!result.posts.length) {
+      throw Object.assign(new Error('Поток загружен, но постов в нём не найдено (возможно, это не RSS/Atom)'), { status: 422 });
+    }
+    const truncated = result.posts.length > MAX_POSTS;
+    if (truncated) result.posts = result.posts.slice(0, MAX_POSTS);
+    return { ...result, truncated };
+  }
+  if (kind === 'article') return window.RSSArticle.extractArticle(text, target);
+  return { image: window.RSSArticle.extractPreviewImage(text, target) };
+}
 
 /* ---------- Хранилище источников ---------- */
 
@@ -207,6 +268,80 @@ addForm.addEventListener('submit', (e) => {
   newUrlInput.value = '';
 });
 
+/* ---------- Экспорт / импорт подписок ----------
+   Формат файла: { app: 'rss-reader', version: 1, exportedAt: …, sources: [{url, name}] }.
+   Тем же файлом можно перенести подписки в Android-приложение и обратно. */
+
+const exportBtn = document.getElementById('export-subs');
+const importBtn = document.getElementById('import-subs');
+const importFileInput = document.getElementById('import-file');
+
+exportBtn.addEventListener('click', () => {
+  const payload = {
+    app: 'rss-reader',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    sources: sources.map((s) => ({ url: s.url, name: s.name || '' })),
+  };
+  const json = JSON.stringify(payload, null, 2);
+
+  // Android: файл сохраняет нативная сторона (в WebView скачивание blob недоступно)
+  if (NATIVE && window.AndroidBridge && typeof window.AndroidBridge.exportSubs === 'function') {
+    try {
+      window.AndroidBridge.exportSubs(json);
+      showStatus('Подписки сохранены в папку «Загрузки»', 'info');
+      return;
+    } catch { /* падаем на обычное скачивание ниже */ }
+  }
+
+  const blob = new Blob([json], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'rss-subscriptions.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  showStatus('Подписки (' + sources.length + ') экспортированы в файл', 'info');
+});
+
+importBtn.addEventListener('click', () => importFileInput.click());
+
+importFileInput.addEventListener('change', async () => {
+  const file = importFileInput.files && importFileInput.files[0];
+  importFileInput.value = ''; // чтобы одно и то же можно было выбрать повторно
+  if (!file) return;
+
+  let added = 0;
+  let skipped = 0;
+  try {
+    const data = JSON.parse(await file.text());
+    const arr = Array.isArray(data) ? data : (data && Array.isArray(data.sources) ? data.sources : null);
+    if (!arr) throw new Error('это не файл подписок');
+
+    const known = new Set(sources.map((s) => s.url));
+    for (const s of arr) {
+      if (!s || typeof s.url !== 'string' || !s.url.trim()) { skipped++; continue; }
+      const url = s.url.trim();
+      if (known.has(url)) { skipped++; continue; } // дубликат — пропускаем
+      sources.push({ url, name: typeof s.name === 'string' ? s.name : '' });
+      known.add(url);
+      added++;
+    }
+
+    if (added) {
+      saveSources();
+      renderSources();
+      showStatus('Импортировано источников: ' + added +
+        (skipped ? ' · пропущено (дубликаты/ошибки): ' + skipped : ''), 'info');
+    } else {
+      showStatus('Новых источников нет — всё уже добавлено', 'info');
+    }
+  } catch (err) {
+    showStatus('Не удалось импортировать: ' + err.message, 'error');
+  }
+});
+
 /* ---------- Служебное ---------- */
 
 function showStatus(text, kind) {
@@ -272,9 +407,9 @@ async function loadOgImage(articleEl) {
   const articleUrl = articleEl.dataset.articleUrl;
   if (!articleUrl) return;
   try {
-    const resp = await fetch('/api/preview?url=' + encodeURIComponent(articleUrl));
-    if (!resp.ok) return;
-    const data = await resp.json();
+    const res = await fetchApi('preview', articleUrl);
+    if (!res.ok) return;
+    const data = res.data;
     if (!data.image || !articleEl.isConnected) return;
     articleEl.insertBefore(makePreviewThumb(data.image, articleUrl), articleEl.firstChild);
   } catch { /* нет превью — оставляем пост как есть */ }
@@ -321,8 +456,8 @@ async function loadArticleLead(articleEl) {
 
   let data = null;
   try {
-    const resp = await fetch('/api/article?url=' + encodeURIComponent(articleUrl));
-    if (resp.ok) data = await resp.json();
+    const res = await fetchApi('article', articleUrl);
+    if (res.ok) data = res.data;
   } catch { /* сети нет — оставим кнопку ручного загрузки */ }
 
   if (!articleEl.isConnected) return;
@@ -474,10 +609,10 @@ async function loadArticleText(post, btn, bodyEl) {
   btn.disabled = true;
   btn.textContent = 'Загружаю текст…';
   try {
-    const resp = await fetch('/api/article?url=' + encodeURIComponent(post.link));
-    const data = await resp.json();
-    if (!resp.ok) {
-      btn.textContent = 'Не удалось загрузить: ' + (data.error || ('ошибка ' + resp.status));
+    const res = await fetchApi('article', post.link);
+    const data = res.data;
+    if (!res.ok) {
+      btn.textContent = 'Не удалось загрузить: ' + (data.error || ('ошибка ' + res.status));
       btn.disabled = false;
       return;
     }
@@ -578,10 +713,10 @@ async function loadFeed(url) {
   showStatus('Загружаю поток…', 'info');
 
   try {
-    const resp = await fetch('/api/feed?url=' + encodeURIComponent(url));
-    const data = await resp.json();
-    if (!resp.ok) {
-      showStatus(data.error || ('Ошибка ' + resp.status), 'error');
+    const res = await fetchApi('feed', url);
+    const data = res.data;
+    if (!res.ok) {
+      showStatus(data.error || ('Ошибка ' + res.status), 'error');
       return;
     }
     hideStatus();
@@ -610,7 +745,7 @@ async function loadFeed(url) {
 
     renderFeed(data);
   } catch (err) {
-    showStatus('Не удалось связаться с сервером: ' + err.message, 'error');
+    showStatus((NATIVE ? 'Не удалось загрузить поток: ' : 'Не удалось связаться с сервером: ') + err.message, 'error');
   }
 }
 
@@ -736,9 +871,9 @@ function refreshSourcesUI() {
 // Тихо проверить один источник: обновить бейдж, не трогая открытый фид
 async function checkSource(src) {
   try {
-    const resp = await fetch('/api/feed?url=' + encodeURIComponent(src.url));
-    if (!resp.ok) return;
-    const data = await resp.json();
+    const res = await fetchApi('feed', src.url);
+    if (!res.ok) return;
+    const data = res.data;
     if (data.error || !Array.isArray(data.posts) || !data.posts.length) return;
 
     if (!Array.isArray(seen[src.url])) {

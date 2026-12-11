@@ -139,6 +139,10 @@ h1 {
 #add-btn:hover { filter: brightness(1.08); }
 
 .sidebar-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   font-size: 12px;
   font-weight: 600;
   text-transform: uppercase;
@@ -146,6 +150,24 @@ h1 {
   color: var(--muted);
   margin-bottom: 8px;
 }
+
+/* Кнопки экспорта/импорта подписок рядом с заголовком «Источники» */
+.sidebar-actions { display: flex; gap: 4px; }
+
+.icon-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--muted);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.icon-btn:hover { color: var(--text); border-color: var(--accent); }
 
 .source-list {
   display: flex;

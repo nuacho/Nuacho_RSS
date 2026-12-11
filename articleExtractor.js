@@ -3,7 +3,9 @@
 // Извлечение текста статьи из HTML-страницы, когда фид передаёт только заголовок.
 // extractArticle(html, baseUrl) -> { content: string|null, excerpt: string|null, image: string|null }
 
-const { stripHtml, decodeEntities, makeExcerpt } = require('./feedParser');
+// Зависимости: в Node — require, в браузере (Android APK) — глобал из feedParser.js
+const parserApi = (typeof module !== 'undefined' && module.exports) ? require('./feedParser') : window.RSSParser;
+const { stripHtml, decodeEntities, makeExcerpt } = parserApi;
 
 // Где искать тело статьи: id/itemprop/class типовых CMS и наконец <article>
 const CONTAINER_PATTERNS = [
@@ -155,4 +157,7 @@ function extractArticle(html, baseUrl) {
   return { content: null, excerpt: null, image };
 }
 
-module.exports = { extractArticle, extractPreviewImage };
+// Экспорт: Node (server.js) и браузер (Android APK — файл подключён через <script>)
+const ARTICLE_API = { extractArticle, extractPreviewImage };
+if (typeof module !== 'undefined' && module.exports) module.exports = ARTICLE_API;
+if (typeof window !== 'undefined') window.RSSArticle = ARTICLE_API;
