@@ -1,0 +1,86 @@
+# Сборка APK без Gradle: aapt2 -> javac -> d8 -> jar -> zipalign -> apksigner.
+# Запуск:  pwsh -File build.ps1   (или .\build.ps1)
+$ErrorActionPreference = 'Stop'
+
+$Root = $PSScriptRoot                       # .../RSS/android
+$Rss  = Split-Path -Parent $Root            # .../RSS
+$Build = Join-Path $Root 'build'
+
+$Jbr = 'C:\Program Files\Android\Android Studio\jbr\bin'
+$Sdk = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
+$Bt  = Join-Path $Sdk 'build-tools\36.1.0'
+$Platform = Join-Path $Sdk 'platforms\android-36.1\android.jar'
+$Keystore = Join-Path $Root 'debug.keystore'
+$Pkg = 'ru.nuacho.rss'
+
+foreach ($p in @("$Jbr\javac.exe", "$Jbr\jar.exe", "$Jbr\keytool.exe", "$Bt\aapt2.exe", "$Bt\zipalign.exe", "$Bt\lib\d8.jar", $Platform)) {
+    if (-not (Test-Path $p)) { throw "Не найдено: $p" }
+}
+
+# 0. Чистка и подготовка каталогов сборки
+if (Test-Path $Build) { Remove-Item $Build -Recurse -Force }
+$assets  = Join-Path $Build 'assets'
+$classes = Join-Path $Build 'classes'
+$dex     = Join-Path $Build 'dex'
+New-Item -ItemType Directory -Path $assets, $classes, $dex -Force | Out-Null
+
+# 1. Assets: копия веб-приложения + парсеры из корня проекта (как их подключает index.html)
+Copy-Item (Join-Path $Rss 'public\*') $assets -Recurse -Force
+Copy-Item (Join-Path $Rss 'feedParser.js') $assets -Force
+Copy-Item (Join-Path $Rss 'articleExtractor.js') $assets -Force
+
+# 2. Ресурсы: compile + link (APK с манифестом, ресурсами и assets)
+$res = Join-Path $Root 'res'
+$compiledRes = Join-Path $Build 'res.zip'
+& "$Bt\aapt2.exe" compile --dir $res -o $compiledRes
+if ($LASTEXITCODE -ne 0) { throw 'aapt2 compile failed' }
+
+$unsigned = Join-Path $Build "$Pkg-unsigned.apk"
+& "$Bt\aapt2.exe" link -o $unsigned -I $Platform `
+    --manifest (Join-Path $Root 'AndroidManifest.xml') `
+    -A $assets `
+    --auto-add-overlay `
+    $compiledRes
+if ($LASTEXITCODE -ne 0) { throw 'aapt2 link failed' }
+
+# 3. Java -> class-файлы
+$srcFiles = Get-ChildItem (Join-Path $Root 'src') -Recurse -Filter *.java | ForEach-Object { $_.FullName }
+& "$Jbr\javac.exe" -source 8 -target 8 -Xlint:-options -bootclasspath $Platform -d $classes $srcFiles
+if ($LASTEXITCODE -ne 0) { throw 'javac failed' }
+
+# 4. class -> classes.dex (d8)
+$classFiles = Get-ChildItem $classes -Recurse -Filter *.class | ForEach-Object { $_.FullName }
+& "$Jbr\java.exe" -cp "$Bt\lib\d8.jar" com.android.tools.r8.D8 `
+    --release --min-api 26 --lib $Platform --output $dex $classFiles
+if ($LASTEXITCODE -ne 0) { throw 'd8 failed' }
+
+# 5. classes.dex внутрь APK
+& "$Jbr\jar.exe" uf $unsigned -C $dex classes.dex
+if ($LASTEXITCODE -ne 0) { throw 'jar failed' }
+
+# 6. Выравнивание
+$aligned = Join-Path $Build "$Pkg-aligned.apk"
+& "$Bt\zipalign.exe" -f 4 $unsigned $aligned
+if ($LASTEXITCODE -ne 0) { throw 'zipalign failed' }
+
+# 7. Keystore (создаём один раз) + подпись
+if (-not (Test-Path $Keystore)) {
+    & "$Jbr\keytool.exe" -genkeypair -v -keystore $Keystore `
+        -storepass android -keypass android -alias androiddebugkey `
+        -keyalg RSA -keysize 2048 -validity 10000 `
+        -dname 'CN=Android Debug,O=Android,C=US'
+    if ($LASTEXITCODE -ne 0) { throw 'keytool failed' }
+}
+
+$env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
+$env:PATH = "$Jbr;$env:PATH"
+$final = Join-Path $Build 'NuachoRSS.apk'
+& "$Bt\apksigner.bat" sign --ks $Keystore --ks-pass pass:android --ks-key-alias androiddebugkey `
+    --key-pass pass:android --out $final $aligned
+if ($LASTEXITCODE -ne 0) { throw 'apksigner sign failed' }
+
+& "$Bt\apksigner.bat" verify $final
+if ($LASTEXITCODE -ne 0) { throw 'apksigner verify failed' }
+
+$size = [math]::Round((Get-Item $final).Length / 1KB, 1)
+Write-Host "Готово: $final ($size КБ)" -ForegroundColor Green
