@@ -5,7 +5,9 @@
 
 // Зависимости: в Node — require, в браузере (Android APK) — глобал из feedParser.js
 const parserApi = (typeof module !== 'undefined' && module.exports) ? require('./feedParser') : window.RSSParser;
-const { stripHtml, decodeEntities, makeExcerpt } = parserApi;
+// var, а не const: в браузере эти имена уже заняты глобальными функциями из
+// feedParser.js, и лексическое объявление упало бы с SyntaxError «уже объявлен»
+var { stripHtml, decodeEntities, makeExcerpt } = parserApi;
 
 // Где искать тело статьи: id/itemprop/class типовых CMS и наконец <article>
 const CONTAINER_PATTERNS = [

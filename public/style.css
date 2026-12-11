@@ -269,6 +269,50 @@ h1 {
   outline: none;
 }
 
+/* Инлайн-редактор источника: название + ссылка + кнопки */
+.source-editor {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 4px;
+}
+
+.source-editor .source-rename-input {
+  flex: none;
+  width: 100%;
+  margin: 0;
+  box-sizing: border-box;
+}
+
+.source-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.source-editor-btn {
+  padding: 4px 10px;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--muted);
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.source-editor-btn:hover { color: var(--text); }
+
+.source-editor-btn.save {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.source-editor-btn.save:hover { filter: brightness(1.08); }
+
 /* Непрочитанные источники: жирное имя + счётчик новых постов */
 .source-name.unread,
 .source.active .source-name.unread { font-weight: 700; }

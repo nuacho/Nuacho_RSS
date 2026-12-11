@@ -14,7 +14,7 @@ const DEFAULT_SOURCES = [
 let sources = loadSources();
 let activeUrl = null; // какой источник сейчас открыт
 let currentFeedPosts = []; // посты открытого фида (для «пометить всё как прочитанное»)
-let editingUrl = null; // URL источника, который сейчас переименовывают
+let editingUrl = null; // URL источника, который сейчас правят
 
 const addForm = document.getElementById('add-form');
 const newUrlInput = document.getElementById('new-url');
@@ -142,9 +142,9 @@ function renderSources() {
     const item = document.createElement('div');
     item.className = 'source' + (src.url === activeUrl ? ' active' : '');
 
-    // Режим переименования: вместо названия — поле ввода
+    // Режим правки: вместо строки — редактор названия и ссылки
     if (editingUrl === src.url) {
-      item.appendChild(makeRenameInput(src));
+      item.appendChild(makeSourceEditor(src));
       sourceListEl.appendChild(item);
       continue;
     }
@@ -164,18 +164,18 @@ function renderSources() {
       btn.appendChild(cnt);
     }
 
-    btn.title = src.url + '\nДвойной клик — переименовать';
+    btn.title = src.url + '\nДвойной клик — изменить название и ссылку';
     btn.addEventListener('click', () => selectSource(src.url));
-    btn.addEventListener('dblclick', () => startRename(src.url));
+    btn.addEventListener('dblclick', () => startEdit(src.url));
 
     const rename = document.createElement('button');
     rename.type = 'button';
     rename.className = 'source-rename';
     rename.textContent = '✎';
-    rename.title = 'Переименовать источник';
+    rename.title = 'Изменить название и ссылку источника';
     rename.addEventListener('click', (e) => {
       e.stopPropagation();
-      startRename(src.url);
+      startEdit(src.url);
     });
 
     const del = document.createElement('button');
@@ -193,42 +193,109 @@ function renderSources() {
   }
 }
 
-function startRename(url) {
+function startEdit(url) {
   editingUrl = url;
   renderSources();
 }
 
-// Поле инлайн-переименования источника:
-// Enter или уход из поля — сохранить, Esc — отменить
-function makeRenameInput(src) {
-  const input = document.createElement('input');
-  input.type = 'text';
-  input.className = 'source-rename-input';
-  input.value = src.name || '';
-  input.placeholder = src.url;
-  input.maxLength = 60;
+// Инлайн-редактор источника: название + ссылка.
+// Enter в любом поле или «Сохранить» — применить, Esc / «Отмена» — отменить.
+// Пустая ссылка или ссылка, уже занятая другим источником, — сохранение
+// отклоняется с сообщением, редактор остаётся открытым.
+function makeSourceEditor(src) {
+  const wrap = document.createElement('div');
+  wrap.className = 'source-editor';
+
+  const nameInput = document.createElement('input');
+  nameInput.type = 'text';
+  nameInput.className = 'source-rename-input';
+  nameInput.value = src.name || '';
+  nameInput.placeholder = 'Название';
+  nameInput.maxLength = 60;
+
+  const urlInput = document.createElement('input');
+  urlInput.type = 'text';
+  urlInput.className = 'source-rename-input';
+  urlInput.value = src.url || '';
+  urlInput.placeholder = 'https://example.com/rss.xml';
+  urlInput.maxLength = 500;
+  urlInput.spellcheck = false;
+
+  const actions = document.createElement('div');
+  actions.className = 'source-editor-actions';
+
+  const saveBtn = document.createElement('button');
+  saveBtn.type = 'button';
+  saveBtn.className = 'source-editor-btn save';
+  saveBtn.textContent = 'Сохранить';
+
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'source-editor-btn';
+  cancelBtn.textContent = 'Отмена';
+
+  actions.append(saveBtn, cancelBtn);
+  wrap.append(nameInput, urlInput, actions);
+
   let closed = false;
 
   const finish = (save) => {
     if (closed) return;
-    closed = true;
+    const oldUrl = src.url;
+    const newUrl = urlInput.value.trim();
+
     if (save) {
-      src.name = input.value.trim();
+      if (!newUrl) {
+        showStatus('Ссылка источника не может быть пустой.', 'error');
+        return; // редактор открыт — пусть исправят ссылку
+      }
+      const dup = sources.find((s) => s !== src && s.url === newUrl);
+      if (dup) {
+        showStatus('Источник с такой ссылкой уже есть: ' + (dup.name || dup.url), 'error');
+        return;
+      }
+      src.url = newUrl;
+      src.name = nameInput.value.trim();
       saveSources();
+
+      if (oldUrl !== newUrl) {
+        // Ссылку исправили: переносим историю прочтения и счётчик новых постов
+        // на новый адрес, иначе прогресс чтения по этому фиду потеряется
+        const oldSeen = Array.isArray(seen[oldUrl]) ? seen[oldUrl] : [];
+        const curSeen = Array.isArray(seen[newUrl]) ? seen[newUrl] : [];
+        const merged = [...new Set([...curSeen, ...oldSeen])].slice(0, SEEN_LIMIT);
+        delete seen[oldUrl];
+        if (merged.length) seen[newUrl] = merged;
+        saveSeen();
+
+        const moved = newCounts[oldUrl];
+        delete newCounts[oldUrl];
+        if (moved) newCounts[newUrl] = (newCounts[newUrl] || 0) + moved;
+
+        if (activeUrl === oldUrl) {
+          activeUrl = newUrl;
+          loadFeed(newUrl); // открытый источник сразу перечитываем по новой ссылке
+        }
+      }
     }
+
+    closed = true;
     editingUrl = null;
     renderSources();
   };
 
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') finish(true);
+  const onKey = (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
     else if (e.key === 'Escape') finish(false);
-  });
-  input.addEventListener('blur', () => finish(true));
+  };
+  nameInput.addEventListener('keydown', onKey);
+  urlInput.addEventListener('keydown', onKey);
+  saveBtn.addEventListener('click', () => finish(true));
+  cancelBtn.addEventListener('click', () => finish(false));
 
-  // Фокус — после вставки в DOM
-  requestAnimationFrame(() => { input.focus(); input.select(); });
-  return input;
+  // Фокус — на название, после вставки в DOM
+  requestAnimationFrame(() => { nameInput.focus(); nameInput.select(); });
+  return wrap;
 }
 
 function selectSource(url) {
@@ -239,7 +306,7 @@ function selectSource(url) {
 
 function removeSource(url) {
   sources = sources.filter((s) => s.url !== url);
-  if (editingUrl === url) editingUrl = null; // удаляемый источник не должен оставаться в режиме переименования
+  if (editingUrl === url) editingUrl = null; // удаляемый источник не должен оставаться в режиме правки
   delete newCounts[url];
   delete seen[url];
   saveSources();
@@ -863,7 +930,7 @@ function updateNewBanner() {
   }
 }
 
-// Не перерисовываем столбик, пока пользователь переименовывает источник
+// Не перерисовываем столбик, пока пользователь правит источник
 function refreshSourcesUI() {
   if (!editingUrl) renderSources();
 }

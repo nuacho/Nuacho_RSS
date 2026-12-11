@@ -18,7 +18,16 @@ foreach ($p in @("$Jbr\javac.exe", "$Jbr\jar.exe", "$Jbr\keytool.exe", "$Bt\aapt
 }
 
 # 0. Чистка и подготовка каталогов сборки
-if (Test-Path $Build) { Remove-Item $Build -Recurse -Force }
+if (Test-Path $Build) {
+    try {
+        Remove-Item $Build -Recurse -Force -ErrorAction Stop
+    } catch {
+        # сам каталог может быть занят другой программой (Total Commander, открытый
+        # терминал) — тогда очищаем содержимое, этого достаточно для сборки
+        Get-ChildItem $Build -Force | Remove-Item -Recurse -Force
+        Write-Warning 'Каталог сборки занят другой программой — собираю без удаления каталога'
+    }
+}
 $assets  = Join-Path $Build 'assets'
 $classes = Join-Path $Build 'classes'
 $dex     = Join-Path $Build 'dex'
