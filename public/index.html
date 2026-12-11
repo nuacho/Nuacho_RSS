@@ -5,12 +5,26 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>RSS Reader</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📰</text></svg>">
+  <script>
+    // Ставим тему до отрисовки: сохранённая или системная — чтобы не мигало
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem('rss-reader-theme'); } catch (e) {}
+      if (t !== 'dark' && t !== 'light') {
+        t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      }
+      document.documentElement.setAttribute('data-theme', t);
+    })();
+  </script>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <div class="layout">
     <aside class="sidebar">
-      <h1>📰 RSS Reader</h1>
+      <div class="sidebar-head">
+        <h1>📰 RSS Reader</h1>
+        <button type="button" id="theme-toggle" class="theme-toggle" title="Сменить тему">🌙</button>
+      </div>
 
       <form id="add-form" autocomplete="off">
         <input id="new-url" type="text" inputmode="url" spellcheck="false"

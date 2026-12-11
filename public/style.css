@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --bg: #f6f7f9;
   --card: #ffffff;
   --text: #1c2128;
@@ -11,19 +12,18 @@
   --unread-bg: #dbeafe; /* голубоватый фон непрочитанного поста */
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #14161a;
-    --card: #1d2026;
-    --text: #e6e8eb;
-    --muted: #9aa2ad;
-    --accent: #6f9dff;
-    --accent-soft: #1c2433;
-    --border: #2c313a;
-    --error-bg: #3a1d1d;
-    --error-text: #ff9d95;
-    --unread-bg: #24364f;
-  }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #14161a;
+  --card: #1d2026;
+  --text: #e6e8eb;
+  --muted: #9aa2ad;
+  --accent: #6f9dff;
+  --accent-soft: #1c2433;
+  --border: #2c313a;
+  --error-bg: #3a1d1d;
+  --error-text: #ff9d95;
+  --unread-bg: #24364f;
 }
 
 * { box-sizing: border-box; }
@@ -74,6 +74,30 @@ main {
 }
 
 /* ---------- Боковая панель ---------- */
+
+.sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.sidebar-head h1 { margin: 0; }
+
+.theme-toggle {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  font-size: 17px;
+  line-height: 1;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.theme-toggle:hover { border-color: var(--accent); }
 
 h1 {
   margin: 0 0 14px;

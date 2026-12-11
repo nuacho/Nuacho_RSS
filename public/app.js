@@ -28,6 +28,29 @@ const postCount = document.getElementById('post-count');
 const postsEl = document.getElementById('posts');
 const markAllBtn = document.getElementById('mark-all-read');
 
+/* ---------- Тема: светлая / тёмная ----------
+   Атрибут data-theme на <html> ставит инлайн-скрипт в <head> (до отрисовки);
+   здесь — переключение по кнопке и запоминание выбора. */
+
+const THEME_KEY = 'rss-reader-theme';
+const themeBtn = document.getElementById('theme-toggle');
+
+function applyTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme);
+  const dark = theme === 'dark';
+  themeBtn.textContent = dark ? '☀️' : '🌙';
+  themeBtn.title = dark ? 'Светлая тема' : 'Тёмная тема';
+  themeBtn.setAttribute('aria-label', themeBtn.title);
+}
+
+themeBtn.addEventListener('click', () => {
+  const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+  try { localStorage.setItem(THEME_KEY, next); } catch (e) {}
+  applyTheme(next);
+});
+
+applyTheme(document.documentElement.getAttribute('data-theme') || 'light');
+
 /* ---------- Хранилище источников ---------- */
 
 function loadSources() {
