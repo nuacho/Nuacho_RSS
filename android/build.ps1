@@ -43,6 +43,23 @@ $unsigned = Join-Path $Build "$Pkg-unsigned.apk"
     $compiledRes
 if ($LASTEXITCODE -ne 0) { throw 'aapt2 link failed' }
 
+# 2b. aapt2 на Windows пишет вложенные assets с '\' (assets/images\demo-1.svg),
+#     а AssetManager Android понимает только '/'. Переименовываем записи в APK.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip = [System.IO.Compression.ZipFile]::Open($unsigned, [System.IO.Compression.ZipArchiveMode]::Update)
+try {
+    foreach ($e in @($zip.Entries)) {
+        if ($e.FullName.Contains('\')) {
+            $src = $e.Open()
+            $dst = $zip.CreateEntry($e.FullName.Replace('\', '/')).Open()
+            $src.CopyTo($dst); $dst.Dispose(); $src.Dispose()
+            $e.Delete()
+        }
+    }
+} finally {
+    $zip.Dispose()
+}
+
 # 3. Java -> class-файлы
 $srcFiles = Get-ChildItem (Join-Path $Root 'src') -Recurse -Filter *.java | ForEach-Object { $_.FullName }
 & "$Jbr\javac.exe" -source 8 -target 8 -Xlint:-options -bootclasspath $Platform -d $classes $srcFiles
