@@ -1,0 +1,564 @@
+'use strict';
+
+// Серверная версия RSS Reader: аккаунты (email + пароль), данные каждого
+// пользователя в SQLite, прокси фидов. Без npm-зависимостей.
+//
+// Запуск: node server/server.js  ->  http://localhost:3001
+//
+// Публичные маршруты:  GET /, статика, POST /api/auth/register, POST /api/auth/login
+// Авторизованные:      GET /api/me, /api/state, /api/feed, /api/article, /api/preview,
+//                      POST /api/sources, /api/seen, POST /api/auth/logout,
+//                      PATCH /api/sources, DELETE /api/sources, DELETE /api/seen
+
+const http = require('http');
+const fsp = require('fs/promises');
+const path = require('path');
+const { parseFeed } = require('../feedParser');
+const { extractArticle, extractPreviewImage } = require('../articleExtractor');
+const db = require('./db');
+
+const PORT = Number(process.env.PORT) || 3001;
+const HOST = process.env.HOST || '127.0.0.1';
+const PUBLIC_DIR = path.join(__dirname, 'public');
+// Файлы парсеров лежат в корне проекта RSS; отдаём их фронтенду без копий
+const ROOT_JS_FILES = new Set(['feedParser.js', 'articleExtractor.js']);
+
+const CACHE_TTL_MS = 5 * 60 * 1000;      // кэш чужих потоков на 5 минут
+const FETCH_TIMEOUT_MS = 15 * 1000;     // таймаут запроса к потоку
+const MAX_POSTS = 100;                  // максимум постов в ответе
+const MAX_BODY_BYTES = 64 * 1024;      // лимит тела запроса
+const SESSION_COOKIE = 'rss_sess';
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// Источники по умолчанию — добавляются новому пользователю при регистрации
+const DEFAULT_SOURCES = [
+  { url: '/sample.xml', name: 'Демо-поток' },
+  { url: 'https://lenta.ru/rss', name: 'Lenta.ru' },
+  { url: 'https://habr.com/ru/rss/articles/', name: 'Habr' },
+  { url: 'https://news.ycombinator.com/rss', name: 'Hacker News' },
+  { url: 'https://xkcd.com/rss.xml', name: 'xkcd' },
+];
+
+const USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
+  '(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 SimpleRSSReader/1.0';
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+};
+
+/** url -> { xml, fetchedAt } */
+const cache = new Map();
+/** url -> { result, fetchedAt } — кэш статей */
+const articleCache = new Map();
+/** url -> { result, fetchedAt } — кэш превью-картинок */
+const previewCache = new Map();
+
+// Простейший антибот-лимитер для попыток входа/регистрации: не больше 10
+// попыток за 10 минут с одного IP (в памяти; для одного сервера достаточно)
+const loginAttempts = new Map(); // ip -> { count, resetAt }
+function checkRateLimit(ip) {
+  const now = Date.now();
+  const rec = loginAttempts.get(ip);
+  if (!rec || now > rec.resetAt) {
+    loginAttempts.set(ip, { count: 1, resetAt: now + 10 * 60 * 1000 });
+    return true;
+  }
+  rec.count++;
+  return rec.count <= 10;
+}
+
+/* ---------- Вспомогательное ---------- */
+
+function sendJson(res, status, payload, extraHeaders) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...(extraHeaders || {}),
+  });
+  res.end(body);
+}
+
+function parseCookies(req) {
+  const out = {};
+  const header = req.headers.cookie;
+  if (!header) return out;
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx > 0) out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+  }
+  return out;
+}
+
+function clientIp(req) {
+  return req.socket.remoteAddress || 'unknown';
+}
+
+/** Тело запроса как JSON (с лимитом размера) */
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        reject(Object.assign(new Error('Тело запроса слишком большое'), { status: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'));
+      } catch {
+        reject(Object.assign(new Error('Некорректный JSON'), { status: 400 }));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+/** Активная сессия по cookie или null */
+function sessionFromReq(req) {
+  const token = parseCookies(req)[SESSION_COOKIE];
+  return token ? db.getSession(token) : null;
+}
+
+function sessionCookie(token, maxAgeSec) {
+  return SESSION_COOKIE + '=' + encodeURIComponent(token) +
+    '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + maxAgeSec;
+}
+
+/* ---------- Авторизация ---------- */
+
+async function handleRegister(req, res) {
+  if (!checkRateLimit(clientIp(req))) {
+    sendJson(res, 429, { error: 'Слишком много попыток. Попробуйте через 10 минут.' });
+    return;
+  }
+  const body = await readJsonBody(req);
+  const email = String(body.email || '').trim().toLowerCase();
+  const password = String(body.password || '');
+  if (!EMAIL_RE.test(email)) {
+    sendJson(res, 400, { error: 'Укажите корректный email' });
+    return;
+  }
+  if (password.length < 8) {
+    sendJson(res, 400, { error: 'Пароль должен быть не короче 8 символов' });
+    return;
+  }
+  if (db.findUserByEmail(email)) {
+    sendJson(res, 409, { error: 'Пользователь с таким email уже зарегистрирован' });
+    return;
+  }
+
+  const user = db.createUser(email, password);
+  for (const s of DEFAULT_SOURCES) db.addSource(user.id, s.url, s.name);
+  const token = db.createSession(user.id);
+  sendJson(res, 200, { email: user.email }, { 'Set-Cookie': sessionCookie(token, db.SESSION_TTL_MS / 1000) });
+}
+
+async function handleLogin(req, res) {
+  if (!checkRateLimit(clientIp(req))) {
+    sendJson(res, 429, { error: 'Слишком много попыток. Попробуйте через 10 минут.' });
+    return;
+  }
+  const body = await readJsonBody(req);
+  const email = String(body.email || '').trim().toLowerCase();
+  const password = String(body.password || '');
+  const user = db.findUserByEmail(email);
+  // Одинаковый ответ при неизвестном email и неверном пароле — без утечек
+  if (!user || !db.verifyPassword(password, user.salt, user.pass_hash)) {
+    sendJson(res, 401, { error: 'Неверный email или пароль' });
+    return;
+  }
+  const token = db.createSession(user.id);
+  sendJson(res, 200, { email: user.email }, { 'Set-Cookie': sessionCookie(token, db.SESSION_TTL_MS / 1000) });
+}
+
+async function handleLogout(req, res) {
+  const session = sessionFromReq(req);
+  if (session) db.deleteSession(session.token);
+  sendJson(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie('', 0) });
+}
+
+async function handleMe(req, res, session) {
+  sendJson(res, 200, { email: session.email });
+}
+
+/* ---------- Данные пользователя ---------- */
+
+async function handleGetState(req, res, session) {
+  sendJson(res, 200, db.getUserState(session.user_id));
+}
+
+async function handleAddSource(req, res, session) {
+  const body = await readJsonBody(req);
+  const url = String(body.url || '').trim();
+  if (!url) {
+    sendJson(res, 400, { error: 'Укажите ссылку на поток' });
+    return;
+  }
+  if (!/^(https?:\/\/|\/)/i.test(url)) {
+    sendJson(res, 400, { error: 'Ссылка должна начинаться с http(s):// или /' });
+    return;
+  }
+  try {
+    db.addSource(session.user_id, url, String(body.name || '').trim());
+    sendJson(res, 200, { ok: true });
+  } catch (err) {
+    if (err.duplicate) sendJson(res, 409, { error: 'Источник с такой ссылкой уже есть' });
+    else throw err;
+  }
+}
+
+async function handleUpdateSource(req, res, session) {
+  const body = await readJsonBody(req);
+  const oldUrl = String(body.oldUrl || '').trim();
+  const newUrl = String(body.url || '').trim();
+  const name = String(body.name || '').trim();
+  if (!oldUrl || !newUrl) {
+    sendJson(res, 400, { error: 'Укажите старую и новую ссылку' });
+    return;
+  }
+  if (!/^(https?:\/\/|\/)/i.test(newUrl)) {
+    sendJson(res, 400, { error: 'Ссылка должна начинаться с http(s):// или /' });
+    return;
+  }
+  try {
+    const changed = db.updateSource(session.user_id, oldUrl, newUrl, name);
+    if (!changed) sendJson(res, 404, { error: 'Источник не найден' });
+    else sendJson(res, 200, { ok: true });
+  } catch (err) {
+    if (err.duplicate) sendJson(res, 409, { error: 'Источник с такой ссылкой уже есть' });
+    else throw err;
+  }
+}
+
+async function handleDeleteSource(req, res, url, session) {
+  const target = (url.searchParams.get('url') || '').trim();
+  if (!target) {
+    sendJson(res, 400, { error: 'Укажите ссылку источника' });
+    return;
+  }
+  db.deleteSource(session.user_id, target);
+  sendJson(res, 200, { ok: true });
+}
+
+async function handleSetSeen(req, res, session) {
+  const body = await readJsonBody(req);
+  const url = String(body.url || '').trim();
+  if (!url) {
+    sendJson(res, 400, { error: 'Укажите ссылку источника' });
+    return;
+  }
+  const links = Array.isArray(body.links) ? body.links.filter((l) => typeof l === 'string') : [];
+  db.setSeen(session.user_id, url, links.slice(0, 500));
+  sendJson(res, 200, { ok: true });
+}
+
+/* ---------- Прокси фидов/статей (как в десктопной версии, но под авторизацией) ---------- */
+
+async function readLocalFeed(rawPath) {
+  const filePath = path.resolve(PUBLIC_DIR, rawPath.replace(/^\/+/, ''));
+  if (!filePath.startsWith(PUBLIC_DIR + path.sep)) return null;
+  try {
+    return await fsp.readFile(filePath, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+async function fetchRemoteFeed(target) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const resp = await fetch(target, {
+      signal: controller.signal,
+      redirect: 'follow',
+      headers: {
+        'User-Agent': USER_AGENT,
+        Accept: 'application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8',
+      },
+    });
+    if (!resp.ok) {
+      return { error: 'Сервер потока ответил ошибкой: ' + resp.status + ' ' + (resp.statusText || '') };
+    }
+    return { xml: await resp.text() };
+  } catch (err) {
+    if (err.name === 'AbortError') return { error: 'Поток не ответил за ' + FETCH_TIMEOUT_MS / 1000 + ' секунд' };
+    return { error: 'Не удалось загрузить поток: ' + err.message };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function handleFeedApi(req, res, url) {
+  const raw = (url.searchParams.get('url') || '').trim();
+  if (!raw) {
+    sendJson(res, 400, { error: 'Укажите ссылку на поток: /api/feed?url=https://example.com/rss' });
+    return;
+  }
+
+  let xml = null;
+  let baseUrl = null;
+
+  if (raw.startsWith('/')) {
+    // Локальный файл из public/ (например, /sample.xml)
+    xml = await readLocalFeed(raw);
+    if (xml === null) {
+      sendJson(res, 404, { error: 'Локальный файл не найден: ' + raw });
+      return;
+    }
+  } else {
+    let target;
+    try {
+      target = new URL(raw);
+    } catch {
+      sendJson(res, 400, { error: 'Некорректная ссылка: ' + raw });
+      return;
+    }
+    if (!/^https?:$/.test(target.protocol)) {
+      sendJson(res, 400, { error: 'Поддерживаются только http/https-ссылки' });
+      return;
+    }
+
+    // Кэш, чтобы не спамить источник при каждом обновлении страницы
+    const hit = cache.get(target.href);
+    if (hit && Date.now() - hit.fetchedAt < CACHE_TTL_MS) {
+      xml = hit.xml;
+    } else {
+      const result = await fetchRemoteFeed(target);
+      if (result.error) {
+        sendJson(res, 502, { error: result.error });
+        return;
+      }
+      xml = result.xml;
+      cache.set(target.href, { xml, fetchedAt: Date.now() });
+    }
+    baseUrl = target.href;
+  }
+
+  let result;
+  try {
+    result = parseFeed(xml, baseUrl);
+  } catch (err) {
+    sendJson(res, 422, { error: 'Не удалось разобрать поток: ' + err.message });
+    return;
+  }
+  if (result.posts.length === 0) {
+    sendJson(res, 422, { error: 'Поток загружен, но постов в нём не найдено (возможно, это не RSS/Atom)' });
+    return;
+  }
+
+  const truncated = result.posts.length > MAX_POSTS;
+  if (truncated) result.posts = result.posts.slice(0, MAX_POSTS);
+  sendJson(res, 200, { ...result, truncated });
+}
+
+/** Загружает HTML-страницу с таймаутом и единой обработкой ошибок */
+async function fetchPageHtml(target) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const resp = await fetch(target.href, {
+      signal: controller.signal,
+      redirect: 'follow',
+      headers: {
+        'User-Agent': USER_AGENT,
+        Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+      },
+    });
+    if (!resp.ok) {
+      return { error: 'Страница ответила ошибкой: ' + resp.status + ' ' + (resp.statusText || '') };
+    }
+    return { html: await resp.text() };
+  } catch (err) {
+    if (err.name === 'AbortError') return { error: 'Страница не ответила за ' + FETCH_TIMEOUT_MS / 1000 + ' секунд' };
+    return { error: 'Не удалось загрузить страницу: ' + err.message };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Достаёт со страницы статьи текст (лид + полный) */
+async function handleArticleApi(req, res, url) {
+  const raw = (url.searchParams.get('url') || '').trim();
+  if (!raw) {
+    sendJson(res, 400, { error: 'Укажите ссылку на статью: /api/article?url=https://example.com/news/1' });
+    return;
+  }
+
+  let target;
+  try {
+    target = new URL(raw);
+  } catch {
+    sendJson(res, 400, { error: 'Некорректная ссылка: ' + raw });
+    return;
+  }
+  if (!/^https?:$/.test(target.protocol)) {
+    sendJson(res, 400, { error: 'Поддерживаются только http/https-ссылки' });
+    return;
+  }
+
+  const hit = articleCache.get(target.href);
+  if (hit && Date.now() - hit.fetchedAt < CACHE_TTL_MS) {
+    sendJson(res, 200, hit.result);
+    return;
+  }
+
+  const page = await fetchPageHtml(target);
+  if (page.error) {
+    sendJson(res, 502, { error: page.error });
+    return;
+  }
+
+  let result;
+  try {
+    result = extractArticle(page.html, target.href);
+  } catch (err) {
+    sendJson(res, 422, { error: 'Не удалось разобрать страницу: ' + err.message });
+    return;
+  }
+  articleCache.set(target.href, { result, fetchedAt: Date.now() });
+  sendJson(res, 200, result);
+}
+
+/** Превью-картинка поста (og:image / twitter:image) со страницы статьи */
+async function handlePreviewApi(req, res, url) {
+  const raw = (url.searchParams.get('url') || '').trim();
+  if (!raw) {
+    sendJson(res, 400, { error: 'Укажите ссылку на статью: /api/preview?url=https://example.com/news/1' });
+    return;
+  }
+
+  let target;
+  try {
+    target = new URL(raw);
+  } catch {
+    sendJson(res, 400, { error: 'Некорректная ссылка: ' + raw });
+    return;
+  }
+  if (!/^https?:$/.test(target.protocol)) {
+    sendJson(res, 400, { error: 'Поддерживаются только http/https-ссылки' });
+    return;
+  }
+
+  const hit = previewCache.get(target.href);
+  if (hit && Date.now() - hit.fetchedAt < CACHE_TTL_MS) {
+    sendJson(res, 200, hit.result);
+    return;
+  }
+
+  const page = await fetchPageHtml(target);
+  if (page.error) {
+    sendJson(res, 502, { error: page.error });
+    return;
+  }
+
+  let image = null;
+  try {
+    image = extractPreviewImage(page.html, target.href);
+  } catch { /* страница без meta-разметки — просто без картинки */ }
+  const result = { image };
+  previewCache.set(target.href, { result, fetchedAt: Date.now() });
+  sendJson(res, 200, result);
+}
+
+/* ---------- Статика ---------- */
+
+async function serveStatic(req, res, pathname) {
+  let rel;
+  try {
+    rel = decodeURIComponent(pathname);
+  } catch {
+    sendJson(res, 400, { error: 'Некорректный путь' });
+    return;
+  }
+  if (rel === '/' || rel === '') rel = '/index.html';
+  const clean = rel.replace(/^\/+/, '');
+  const isRootJs = ROOT_JS_FILES.has(clean); // разрешённые файлы из корня RSS
+  const filePath = isRootJs ? path.resolve(__dirname, '..', clean) : path.resolve(PUBLIC_DIR, clean);
+  if (!isRootJs && !filePath.startsWith(PUBLIC_DIR + path.sep)) {
+    sendJson(res, 403, { error: 'Доступ запрещён' });
+    return;
+  }
+  let data;
+  try {
+    data = await fsp.readFile(filePath);
+  } catch (err) {
+    sendJson(res, err.code === 'ENOENT' || err.code === 'EISDIR' ? 404 : 500,
+      { error: err.code === 'ENOENT' || err.code === 'EISDIR' ? 'Не найдено: ' + rel : 'Ошибка чтения файла' });
+    return;
+  }
+  const ext = path.extname(filePath).toLowerCase();
+  res.writeHead(200, {
+    'Content-Type': MIME[ext] || 'application/octet-stream',
+    'Cache-Control': 'no-cache',
+  });
+  res.end(req.method === 'HEAD' ? undefined : data);
+}
+
+/* ---------- Роутер ---------- */
+
+const server = http.createServer(async (req, res) => {
+  const started = Date.now();
+  res.on('finish', () => {
+    console.log(req.method + ' ' + req.url + ' -> ' + res.statusCode + ' (' + (Date.now() - started) + ' ms)');
+  });
+  try {
+    const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
+    const route = url.pathname;
+    const method = req.method;
+
+    // Публичные API-маршруты
+    if (route === '/api/auth/register' && method === 'POST') return await handleRegister(req, res);
+    if (route === '/api/auth/login' && method === 'POST') return await handleLogin(req, res);
+
+    if (route.startsWith('/api/')) {
+      // Всё остальное — только под сессией
+      const session = sessionFromReq(req);
+      if (!session) {
+        sendJson(res, 401, { error: 'Нужно войти' });
+        return;
+      }
+      if (route === '/api/auth/logout' && method === 'POST') return await handleLogout(req, res);
+      if (route === '/api/me' && method === 'GET') return await handleMe(req, res, session);
+      if (route === '/api/state' && method === 'GET') return await handleGetState(req, res, session);
+      if (route === '/api/sources' && method === 'POST') return await handleAddSource(req, res, session);
+      if (route === '/api/sources' && method === 'PATCH') return await handleUpdateSource(req, res, session);
+      if (route === '/api/sources' && method === 'DELETE') return await handleDeleteSource(req, res, url, session);
+      if (route === '/api/seen' && method === 'POST') return await handleSetSeen(req, res, session);
+      if (route === '/api/feed' && method === 'GET') return await handleFeedApi(req, res, url);
+      if (route === '/api/article' && method === 'GET') return await handleArticleApi(req, res, url);
+      if (route === '/api/preview' && method === 'GET') return await handlePreviewApi(req, res, url);
+      sendJson(res, 404, { error: 'Неизвестный маршрут: ' + method + ' ' + route });
+      return;
+    }
+
+    if (method !== 'GET' && method !== 'HEAD') {
+      sendJson(res, 405, { error: 'Метод не поддерживается' });
+      return;
+    }
+    await serveStatic(req, res, route);
+  } catch (err) {
+    if (err.status) {
+      sendJson(res, err.status, { error: err.message });
+    } else {
+      console.error(err);
+      if (!res.headersSent) sendJson(res, 500, { error: 'Внутренняя ошибка сервера' });
+      else res.end();
+    }
+  }
+});
+
+server.listen(PORT, HOST, () => {
+  console.log('RSS Reader (серверная версия) запущен: http://' + HOST + ':' + PORT);
+});

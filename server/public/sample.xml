@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>Демо-поток RSS Reader</title>
+    <link>https://example.org/rss-demo</link>
+    <description>Локальный пример потока — нужен, чтобы проверить читалку без интернета.</description>
+    <language>ru</language>
+    <item>
+      <title>Привет! Это первый пост демо-потока</title>
+      <link>https://example.org/posts/first</link>
+      <guid>https://example.org/posts/first</guid>
+      <dc:creator>Анна Иванова</dc:creator>
+      <pubDate>Fri, 11 Dec 2026 09:30:00 GMT</pubDate>
+      <enclosure url="/images/demo-1.svg" type="image/svg+xml" length="620"/>
+      <description><![CDATA[<p>Это <b>демо-пост</b> с обычным HTML-описанием. Если вы видите этот текст в развёрнутом виде — значит, парсер корректно обработал CDATA и HTML-теги.</p><p>Вторая абзаца для наглядности: здесь есть <a href="https://example.org">ссылка</a> и <code>код</code>.</p>]]></description>
+    </item>
+    <item>
+      <title>Пост с полным текстом в content:encoded</title>
+      <link>https://example.org/posts/second</link>
+      <guid>https://example.org/posts/second</guid>
+      <pubDate>Thu, 10 Dec 2026 18:05:00 GMT</pubDate>
+      <description>Короткое описание для сниппета.</description>
+      <content:encoded><![CDATA[<p>Полный текст поста лежит в теге <code>content:encoded</code>. Читалка должна показать именно его при разворачивании.</p><img src="/images/demo-2.svg" alt="Демонстрационная картинка"><ul><li>пункт списка один</li><li>пункт списка два</li></ul>]]></content:encoded>
+    </item>
+    <item>
+      <title>Пост без даты — уходит вниз списка</title>
+      <link>https://example.org/posts/no-date</link>
+      <guid>https://example.org/posts/no-date</guid>
+      <description><![CDATA[<p>У этого поста нет pubDate, поэтому он окажется в конце списка.</p><p>А картинка здесь «ленивая» — лежит в data-src, как на современных сайтах:</p><img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-src="/images/demo-3.svg" alt="Ленивая демо-картинка">]]></description>
+    </item>
+    <item>
+      <title>Пост со спецсимволами &amp; &laquo;кавычками&raquo; &#8212; и тире</title>
+      <link>https://example.org/posts/symbols?query=a&amp;b=1</link>
+      <guid>https://example.org/posts/symbols</guid>
+      <pubDate>Wed, 09 Dec 2026 12:00:00 GMT</pubDate>
+      <description>Проверка HTML-сущностей: &amp;amp; &amp;lt; &amp;gt; &amp;#169; &amp;copy;</description>
+    </item>
+  </channel>
+</rss>

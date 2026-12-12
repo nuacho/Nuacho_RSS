@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RSS Reader — серверная версия</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📰</text></svg>">
+  <script>
+    // Ставим тему до отрисовки: сохранённая или системная — чтобы не мигало
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem('rss-reader-theme'); } catch (e) {}
+      if (t !== 'dark' && t !== 'light') {
+        t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      }
+      document.documentElement.setAttribute('data-theme', t);
+    })();
+  </script>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <!-- Экран входа / регистрации (показывается, пока нет сессии) -->
+  <div id="auth-screen" class="auth-screen" hidden>
+    <div class="auth-card">
+      <h1>📰 RSS Reader</h1>
+      <p class="auth-sub">Серверная версия: источники и прогресс чтения хранятся на сервере, под каждым аккаунтом — свои данные.</p>
+
+      <div class="auth-tabs">
+        <button type="button" id="tab-login" class="auth-tab active">Вход</button>
+        <button type="button" id="tab-register" class="auth-tab">Регистрация</button>
+      </div>
+
+      <form id="auth-form" autocomplete="on">
+        <input id="auth-email" type="email" placeholder="Email" required autocomplete="email" spellcheck="false">
+        <input id="auth-password" type="password" placeholder="Пароль (минимум 8 символов)" required minlength="8" autocomplete="current-password">
+        <div id="auth-error" class="auth-error" hidden></div>
+        <button type="submit" id="auth-submit">Войти</button>
+      </form>
+
+      <p class="auth-note" id="auth-note" hidden>После регистрации вам будут добавлены несколько демо-источников — их можно удалить или заменить своими.</p>
+    </div>
+  </div>
+
+  <!-- Сам ридер (показывается после входа) -->
+  <div id="app-screen" hidden>
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <h1>📰 RSS Reader</h1>
+          <button type="button" id="theme-toggle" class="theme-toggle" title="Сменить тему">🌙</button>
+        </div>
+
+        <div class="user-bar">
+          <span id="user-email" class="user-email" title="Вы вошли как"></span>
+          <button type="button" id="logout-btn" class="logout-btn" title="Выйти из аккаунта">Выйти</button>
+        </div>
+
+        <form id="add-form" autocomplete="off">
+          <input id="new-url" type="text" inputmode="url" spellcheck="false"
+                 placeholder="Ссылка на RSS-поток" required>
+          <button type="submit" id="add-btn">Добавить</button>
+        </form>
+
+        <div class="sidebar-title">
+          <span>Источники</span>
+          <span class="sidebar-actions">
+            <button type="button" id="export-subs" class="icon-btn" title="Экспортировать подписки в файл">⬇</button>
+            <button type="button" id="import-subs" class="icon-btn" title="Импортировать подписки из файла">⬆</button>
+          </span>
+        </div>
+        <input type="file" id="import-file" accept=".json,application/json" hidden>
+        <div id="source-list" class="source-list"></div>
+      </aside>
+
+      <main>
+        <div id="status" class="status" hidden></div>
+
+        <section id="feed-info" hidden>
+          <div class="feed-header">
+            <h2 id="feed-title"></h2>
+            <button type="button" id="mark-all-read" class="mark-all-btn" hidden
+                    title="Отметить все посты открытого потока прочитанными">
+              Пометить всё как прочитанное
+            </button>
+          </div>
+          <p id="feed-description"></p>
+          <a id="feed-link" href="#" target="_blank" rel="noopener noreferrer" hidden></a>
+          <div id="post-count" class="post-count"></div>
+        </section>
+
+        <div id="posts" class="posts"></div>
+
+        <footer>
+          Серверная версия RSS reader · Node.js + SQLite · поддержка RSS 2.0 / RSS 1.0 / Atom
+        </footer>
+      </main>
+    </div>
+  </div>
+
+  <script src="/feedParser.js"></script>
+  <script src="/articleExtractor.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

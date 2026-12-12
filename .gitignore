@@ -6,3 +6,6 @@ Thumbs.db
 # Android: артефакты сборки и debug-ключ (генерируются при сборке)
 android/build/
 android/debug.keystore
+
+# Серверная версия: база SQLite создаётся при первом запуске
+server/data/
