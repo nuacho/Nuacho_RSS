@@ -100,7 +100,11 @@ if (-not (Test-Path $Keystore)) {
 
 $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
 $env:PATH = "$Jbr;$env:PATH"
-$final = Join-Path $Build 'NuachoRSS.apk'
+# Имя APK с номером версии из манифеста: NuachoRSS-v1.1.apk
+$manifest = Get-Content (Join-Path $Root 'AndroidManifest.xml') -Raw
+$verM = [regex]::Match($manifest, 'android:versionName="([^"]+)"')
+if (-not $verM.Success) { throw 'versionName не найден в AndroidManifest.xml' }
+$final = Join-Path $Build "NuachoRSS-v$($verM.Groups[1].Value).apk"
 & "$Bt\apksigner.bat" sign --ks $Keystore --ks-pass pass:android --ks-key-alias androiddebugkey `
     --key-pass pass:android --out $final $aligned
 if ($LASTEXITCODE -ne 0) { throw 'apksigner sign failed' }
