@@ -122,11 +122,12 @@ function attrValue(attrs, name) {
 // ID видео YouTube: 11 символов [A-Za-z0-9_-]
 const YT_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 
-/** ID видео YouTube из типовых ссылок: watch?v=, youtu.be/, /shorts/, /embed/, /live/, /v/ */
+/** ID видео YouTube из типовых ссылок: watch?v=, youtu.be/, /shorts/, /embed/, /live/, /v/.
+ *  Принимает и протоколотносительные ссылки вида //www.youtube.com/embed/... */
 function youtubeIdFromUrl(url) {
   if (!url) return null;
   let u;
-  try { u = new URL(url); } catch { return null; }
+  try { u = new URL(/^\/\//.test(url) ? 'https:' + url : url); } catch { return null; }
   const host = u.hostname.toLowerCase().replace(/^(?:www\.|m\.)/, '');
   if (host === 'youtu.be') {
     const id = u.pathname.slice(1).split('/')[0];
@@ -150,8 +151,8 @@ function videoCover(url) {
 
 /**
  * Первое изображение поста: <enclosure type="image/...">,
- * <media:content>/<media:thumbnail>, либо первый <img src> в тексте.
- * Если картинок нет совсем — обложка видео (media:thumbnail или YouTube-ссылка).
+ * <media:content>/<media:thumbnail>, первый <img src> или <video poster> в теле.
+ * Если картинок нет совсем — обложка видео (media:thumbnail или YouTube-эмбед).
  */
 function extractImage(block, base, link) {
   let m;
@@ -182,6 +183,12 @@ function extractImage(block, base, link) {
     if (!src || src.startsWith('data:')) src = attrValue(m[0], 'data-src');
     if (src && !src.startsWith('data:')) return resolveUrl(src, base);
   }
+  // 3.5) <video poster="..."> — картинка-превью собственного видео
+  const videoRe = /<video\b[^>]*>/gi;
+  while ((m = videoRe.exec(content)) !== null) {
+    const poster = attrValue(m[0], 'poster');
+    if (poster && !poster.startsWith('data:')) return resolveUrl(poster, base);
+  }
   // 4) <image><url>...</url></image> внутри поста (встречается в отдельных фиды)
   const imageTag = block.match(/<image(?:\s[^<>]*?)?>([\s\S]*?)<\/image\s*>/i);
   if (imageTag) {
@@ -194,12 +201,15 @@ function extractImage(block, base, link) {
     const url = attrValue(m[1], 'url');
     if (url) return resolveUrl(url, base);
   }
-  // 6) обложка видео YouTube: ссылка поста или видео-эмбед в теле поста
+  // 6) обложка видео YouTube: ссылка поста или видео-эмбед в теле поста.
+  //    Скан по декодированному телу (не по сырому XML) — ссылки в атрибутах не
+  //    «липнут» к остаткам сущностей; протоколотносительные ссылки вида
+  //    //www.youtube.com/embed/... (как на exler.es) тоже распознаются.
   const cover = videoCover(link);
   if (cover) return cover;
-  const urlRe = /https?:\/\/[^\s"'<>]+/gi;
-  while ((m = urlRe.exec(block)) !== null) {
-    const c = videoCover(decodeEntities(m[0]));
+  const urlRe = /(?:https?:)?\/\/[^\s"'<>]+/gi;
+  while ((m = urlRe.exec(content)) !== null) {
+    const c = videoCover(m[0]);
     if (c) return c;
   }
   return null;
