@@ -117,11 +117,43 @@ function attrValue(attrs, name) {
   return m ? decodeEntities(m[1] ?? m[2] ?? m[3] ?? '') : null;
 }
 
+/* ---------- Обложки видео ---------- */
+
+// ID видео YouTube: 11 символов [A-Za-z0-9_-]
+const YT_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+
+/** ID видео YouTube из типовых ссылок: watch?v=, youtu.be/, /shorts/, /embed/, /live/, /v/ */
+function youtubeIdFromUrl(url) {
+  if (!url) return null;
+  let u;
+  try { u = new URL(url); } catch { return null; }
+  const host = u.hostname.toLowerCase().replace(/^(?:www\.|m\.)/, '');
+  if (host === 'youtu.be') {
+    const id = u.pathname.slice(1).split('/')[0];
+    return YT_ID_RE.test(id) ? id : null;
+  }
+  if (!/^(?:youtube|youtube-nocookie)\.com$/.test(host)) return null;
+  const v = u.searchParams.get('v');
+  if (v && YT_ID_RE.test(v)) return v;
+  const seg = u.pathname.split('/').filter(Boolean);
+  const i = seg.findIndex((s) => /^(?:embed|shorts|live|v)$/i.test(s));
+  if (i !== -1 && seg[i + 1] && YT_ID_RE.test(seg[i + 1])) return seg[i + 1];
+  return null;
+}
+
+/** Обложка видео: для YouTube — миниатюра i.ytimg.com, доступная для любого видео.
+ *  Возвращает null, если ссылка не на видео (Vimeo и прочие отдают og:image сами). */
+function videoCover(url) {
+  const id = youtubeIdFromUrl(url);
+  return id ? 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg' : null;
+}
+
 /**
  * Первое изображение поста: <enclosure type="image/...">,
  * <media:content>/<media:thumbnail>, либо первый <img src> в тексте.
+ * Если картинок нет совсем — обложка видео (media:thumbnail или YouTube-ссылка).
  */
-function extractImage(block, base) {
+function extractImage(block, base, link) {
   let m;
   // 1) RSS enclosure
   const encRe = /<enclosure\s+([^>]*?)\/?\s*>/gi;
@@ -155,6 +187,20 @@ function extractImage(block, base) {
   if (imageTag) {
     const u = tagText(imageTag[1], 'url');
     if (u && /^[a-z][a-z0-9+.-]*:/i.test(u.trim())) return resolveUrl(u.trim(), base);
+  }
+  // 5) картинок нет — <media:thumbnail> с любыми атрибутами: обложка видео из самого фида
+  const thumbRe = /<media:thumbnail\s+([^>]*?)\/?\s*>/gi;
+  while ((m = thumbRe.exec(block)) !== null) {
+    const url = attrValue(m[1], 'url');
+    if (url) return resolveUrl(url, base);
+  }
+  // 6) обложка видео YouTube: ссылка поста или видео-эмбед в теле поста
+  const cover = videoCover(link);
+  if (cover) return cover;
+  const urlRe = /https?:\/\/[^\s"'<>]+/gi;
+  while ((m = urlRe.exec(block)) !== null) {
+    const c = videoCover(decodeEntities(m[0]));
+    if (c) return c;
   }
   return null;
 }
@@ -190,7 +236,7 @@ function parseFeed(xml, baseUrl) {
     return {
       title: title || (link ? link : '(без названия #' + (i + 1) + ')'),
       link: link || null,
-      image: extractImage(block, baseUrl),
+      image: extractImage(block, baseUrl, link),
       date, ts,
       author: extractAuthor(block),
       excerpt: makeExcerpt(stripHtml(content)),
@@ -222,6 +268,6 @@ function parseFeed(xml, baseUrl) {
 }
 
 // Экспорт: Node (server.js) и браузер (Android APK — файл подключён через <script>)
-const PARSER_API = { parseFeed, decodeEntities, stripHtml, makeExcerpt };
+const PARSER_API = { parseFeed, decodeEntities, stripHtml, makeExcerpt, videoCover, youtubeIdFromUrl };
 if (typeof module !== 'undefined' && module.exports) module.exports = PARSER_API;
 if (typeof window !== 'undefined') window.RSSParser = PARSER_API;
