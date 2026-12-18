@@ -437,6 +437,91 @@ function sanitizeHtml(html) {
     .replace(/(href|src)\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*'|javascript:[^\s>]+)/gi, '$1="#"');
 }
 
+/* ---------- Продолжение полного текста без повтора анонса ---------- */
+
+// Убирает из полного текста начало, уже показанное в анонсе (.excerpt), — чтобы
+// под кнопкой «Читать полностью» шло продолжение, а не дубль. Слова анонса
+// сверяются с началом текста по словам (пробелы нормализуются), вырез делается
+// в DOM, поэтому продолжение сохраняет разметку. Совпадения нет — вернётся
+// исходный html; анонс поглотил весь текст — вернётся ''.
+function contentWithoutShownPrefix(html, shownText) {
+  if (!html || !shownText) return html;
+  const shown = String(shownText).replace(/(?:…|\.\.\.)\s*$/, '').replace(/\s+/g, ' ').trim();
+  if (!shown) return html;
+  const shownWords = shown.split(' ');
+
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html;
+
+  // Текстовые узлы в порядке документа (script/style пропускаем — их текст
+  // вырезает и stripHtml, из которого сложён анонс)
+  const walker = document.createTreeWalker(tpl.content, NodeFilter.SHOW_TEXT, {
+    acceptNode(t) {
+      for (let p = t.parentNode; p && p !== tpl.content; p = p.parentNode) {
+        if (p.nodeName === 'SCRIPT' || p.nodeName === 'STYLE') return NodeFilter.FILTER_REJECT;
+      }
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+  const textNodes = [];
+  let node;
+  while ((node = walker.nextNode())) textNodes.push(node);
+  if (!textNodes.length) return html;
+
+  // Сколько слов анонса подряд совпало с началом текста;
+  // cutNode/cutOffset — где начинается продолжение
+  let wi = 0;
+  let cutNode = null;
+  let cutOffset = 0;
+  let done = false;
+  for (const tnode of textNodes) {
+    if (done) break;
+    const text = tnode.textContent;
+    let i = 0;
+    while (i < text.length) {
+      if (/\s/.test(text[i])) { i++; continue; }
+      let j = i;
+      while (j < text.length && !/\s/.test(text[j])) j++;
+      if (text.slice(i, j) === shownWords[wi]) {
+        wi++;
+        cutNode = tnode;
+        cutOffset = j;
+        i = j;
+        if (wi === shownWords.length) { done = true; break; }
+      } else {
+        done = true; // расхождение — режем после последнего совпавшего слова
+        break;
+      }
+    }
+  }
+
+  if (!cutNode) return html; // анонс не совпал с началом — оставляем как есть
+
+  // Убираем показанную часть и подрезаем граничный узел
+  for (const tnode of textNodes) {
+    if (tnode === cutNode) break;
+    tnode.textContent = '';
+  }
+  cutNode.textContent = cutNode.textContent.slice(cutOffset).replace(/^\s+/, '');
+
+  // Вычищаем опустевшие после выреза элементы (чтобы продолжение не начиналось
+  // с пустых промежутков); картинки и прочие «пустые» теги не трогаем
+  const keepTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+    'link', 'meta', 'param', 'source', 'track', 'wbr', 'svg', 'canvas']);
+  const els = tpl.content.querySelectorAll('*');
+  for (let i = els.length - 1; i >= 0; i--) {
+    const el = els[i];
+    if (keepTags.has(el.tagName.toLowerCase())) continue;
+    if (!el.textContent.trim() && el.children.length === 0) el.remove();
+  }
+
+  // Если не осталось ни текста, ни медиа — анонс поглотил весь текст, показывать нечего
+  if (!tpl.content.textContent.trim() &&
+      !tpl.content.querySelector('img,video,audio,iframe,embed,object,svg,canvas,table,input')) return '';
+
+  return tpl.innerHTML;
+}
+
 /* ---------- Посты ---------- */
 
 /** Превью-картинка: ссылка на статью + изображение, которое скрывается, если не загрузилось */
@@ -542,22 +627,27 @@ async function loadArticleLead(articleEl) {
     bodyEl.appendChild(p);
   }
 
-  // Полный текст — по кнопке, разворачивается в самом ридере (не на сайте источника)
+  // Полный текст — по кнопке, разворачивается в самом ридере (не на сайте источника).
+  // Начало, уже показанное в лиде, вырезаем — иначе под кнопкой идёт дубль анонса
   if (data.content && !bodyEl.querySelector('.content')) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'toggle';
-    btn.textContent = 'Читать полностью';
-    const content = document.createElement('div');
-    content.className = 'content';
-    content.hidden = true;
-    content.innerHTML = sanitizeHtml(data.content);
-    btn.addEventListener('click', () => {
-      content.hidden = !content.hidden;
-      btn.textContent = content.hidden ? 'Читать полностью' : 'Свернуть';
-    });
-    bodyEl.appendChild(btn);
-    bodyEl.appendChild(content);
+    const excerptEl = bodyEl.querySelector('.excerpt');
+    const fullContent = contentWithoutShownPrefix(data.content, excerptEl ? excerptEl.textContent : '');
+    if (fullContent) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toggle';
+      btn.textContent = 'Читать полностью';
+      const content = document.createElement('div');
+      content.className = 'content';
+      content.hidden = true;
+      content.innerHTML = sanitizeHtml(fullContent);
+      btn.addEventListener('click', () => {
+        content.hidden = !content.hidden;
+        btn.textContent = content.hidden ? 'Читать полностью' : 'Свернуть';
+      });
+      bodyEl.appendChild(btn);
+      bodyEl.appendChild(content);
+    }
   }
 }
 
@@ -631,23 +721,28 @@ function renderPost(post, feedHost) {
   }
 
   if (post.content) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'toggle';
-    btn.textContent = 'Показать полностью';
-    body.appendChild(btn);
+    // Из полного текста вырезаем начало, уже показанное в анонсе, —
+    // под кнопкой идёт продолжение, а не дубль
+    const fullContent = contentWithoutShownPrefix(post.content, post.excerpt);
+    if (fullContent) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toggle';
+      btn.textContent = 'Показать полностью';
+      body.appendChild(btn);
 
-    const content = document.createElement('div');
-    content.className = 'content';
-    content.hidden = true;
-    content.innerHTML = sanitizeHtml(post.content);
-    body.appendChild(content);
+      const content = document.createElement('div');
+      content.className = 'content';
+      content.hidden = true;
+      content.innerHTML = sanitizeHtml(fullContent);
+      body.appendChild(content);
 
-    // Разворачивание/сворачивание полного текста
-    btn.addEventListener('click', () => {
-      content.hidden = !content.hidden;
-      btn.textContent = content.hidden ? 'Показать полностью' : 'Свернуть';
-    });
+      // Разворачивание/сворачивание полного текста
+      btn.addEventListener('click', () => {
+        content.hidden = !content.hidden;
+        btn.textContent = content.hidden ? 'Показать полностью' : 'Свернуть';
+      });
+    }
   } else if (isHttpLink) {
     // В потоке нет ни текста, ни описания — берём со страницы статьи
     let postHost = null;
@@ -709,10 +804,15 @@ async function loadArticleText(post, btn, bodyEl) {
     }
 
     btn.remove();
-    const content = document.createElement('div');
-    content.className = 'content';
-    content.innerHTML = sanitizeHtml(data.content);
-    bodyEl.appendChild(content);
+    // Из полного текста вырезаем начало, уже показанное в анонсе карточки
+    const excerptEl = bodyEl.querySelector('.excerpt');
+    const fullContent = contentWithoutShownPrefix(data.content, excerptEl ? excerptEl.textContent : '');
+    if (fullContent) {
+      const content = document.createElement('div');
+      content.className = 'content';
+      content.innerHTML = sanitizeHtml(fullContent);
+      bodyEl.appendChild(content);
+    }
   } catch (err) {
     btn.textContent = 'Ошибка загрузки: ' + err.message;
     btn.disabled = false;
