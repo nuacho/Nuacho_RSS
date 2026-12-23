@@ -97,7 +97,16 @@ function parseCookies(req) {
 }
 
 function clientIp(req) {
-  return req.socket.remoteAddress || 'unknown';
+  // За reverse-прокси на этом же хосте (Caddy за Cloudflare): реальный IP
+  // гостья приходит в заголовке CF-Connecting-IP. Доверяем только loopback,
+  // чтобы нельзя было подделать заголовок снаружи.
+  const remote = req.socket.remoteAddress || '';
+  const isLocal = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
+  if (isLocal) {
+    const cfIp = req.headers['cf-connecting-ip'];
+    if (typeof cfIp === 'string' && cfIp.trim()) return cfIp.trim();
+  }
+  return remote || 'unknown';
 }
 
 /** Тело запроса как JSON (с лимитом размера) */
@@ -131,9 +140,14 @@ function sessionFromReq(req) {
   return token ? db.getSession(token) : null;
 }
 
-function sessionCookie(token, maxAgeSec) {
+function sessionCookie(req, token, maxAgeSec) {
+  // Secure — только когда запрос пришёл по https (признак — заголовок
+  // X-Forwarded-Proto от Cloudflare/Caddy); иначе cookie не установится
+  // при локальном запуске по http
+  const proto = req.headers['x-forwarded-proto'];
+  const secure = proto === 'https' ? '; Secure' : '';
   return SESSION_COOKIE + '=' + encodeURIComponent(token) +
-    '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + maxAgeSec;
+    '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + maxAgeSec + secure;
 }
 
 /* ---------- Авторизация ---------- */
@@ -162,7 +176,7 @@ async function handleRegister(req, res) {
   const user = db.createUser(email, password);
   for (const s of DEFAULT_SOURCES) db.addSource(user.id, s.url, s.name);
   const token = db.createSession(user.id);
-  sendJson(res, 200, { email: user.email }, { 'Set-Cookie': sessionCookie(token, db.SESSION_TTL_MS / 1000) });
+  sendJson(res, 200, { email: user.email }, { 'Set-Cookie': sessionCookie(req, token, db.SESSION_TTL_MS / 1000) });
 }
 
 async function handleLogin(req, res) {
@@ -180,13 +194,13 @@ async function handleLogin(req, res) {
     return;
   }
   const token = db.createSession(user.id);
-  sendJson(res, 200, { email: user.email }, { 'Set-Cookie': sessionCookie(token, db.SESSION_TTL_MS / 1000) });
+  sendJson(res, 200, { email: user.email }, { 'Set-Cookie': sessionCookie(req, token, db.SESSION_TTL_MS / 1000) });
 }
 
 async function handleLogout(req, res) {
   const session = sessionFromReq(req);
   if (session) db.deleteSession(session.token);
-  sendJson(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie('', 0) });
+  sendJson(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(req, '', 0) });
 }
 
 async function handleMe(req, res, session) {
