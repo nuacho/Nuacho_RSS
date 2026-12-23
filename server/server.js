@@ -515,7 +515,9 @@ async function serveStatic(req, res, pathname) {
   const ext = path.extname(filePath).toLowerCase();
   res.writeHead(200, {
     'Content-Type': MIME[ext] || 'application/octet-stream',
-    'Cache-Control': 'no-cache',
+    // no-store: чтобы Cloudflare не кэшировал css/js на 4 часа —
+    // иначе после деплоя пользователи получают старые стили до истечения кэша
+    'Cache-Control': 'no-store',
   });
   res.end(req.method === 'HEAD' ? undefined : data);
 }
