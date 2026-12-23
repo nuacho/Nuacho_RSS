@@ -527,7 +527,7 @@ footer {
 
 .auth-screen {
   position: relative;
-  overflow: hidden; /* конвертики обрезаются краями экрана */
+  overflow: hidden; /* снежинки обрезаются краями экрана */
   display: flex;
   align-items: center;
   justify-content: center;
@@ -540,7 +540,7 @@ footer {
 
 .auth-card {
   position: relative;
-  z-index: 1; /* карточка перекрывает конвертики, летящие позади неё */
+  z-index: 1; /* карточка перекрывает снежинки и оформление позади неё */
   width: 100%;
   max-width: 380px;
   padding: 28px 26px;
@@ -633,39 +633,106 @@ footer {
   color: var(--muted);
 }
 
-/* ---------- Карандашные конвертики ----------
-   15 конвертиков случайно появляются в разных частях экрана:
-   плавно проявляются (fade), повисают, плавно гаснут и позже
-   возникают в новом месте. Размеры, наклон и позиции случайны —
-   их задаёт app.js. */
+/* ---------- Разноцветные снежинки ----------
+   Снежинки разных размеров и цветов падают сверху вниз с лёгким
+   покачиванием и переваливанием. Длительность, задержки и позиции
+   случайны — их задаёт app.js. */
 
-.envelopes {
+.snow {
   position: absolute;
   inset: 0;
-  overflow: hidden; /* конвертики у края экрана аккуратно обрезаются */
+  overflow: hidden; /* снежинки у края экрана аккуратно обрезаются */
   pointer-events: none;
-  color: #5f7183; /* графит с голубоватым оттенком */
+  z-index: 0;
 }
 
-:root[data-theme="dark"] .envelopes { color: #94a8bd; }
-
-.envelope {
+.flake {
   position: absolute;
-  opacity: 0;
-  transition: opacity 1.4s ease; /* плавное появление и исчезновение */
+  top: 0;
+  line-height: 1;
+  animation: snow-fall linear infinite;
+  will-change: transform;
 }
 
-.envelope svg {
+.flake svg {
   display: block;
-  width: 100%;
-  height: auto;
+  width: 1em;
+  height: 1em;
+  animation: snow-tumble ease-in-out infinite alternate;
 }
 
-/* defs с фильтром «карандаша»: невидимые, нулевого размера */
+@keyframes snow-fall {
+  from { transform: translateY(-10vh); }
+  to { transform: translateY(106vh); }
+}
+
+@keyframes snow-tumble {
+  from { transform: translateX(-14px) rotate(-45deg); }
+  to { transform: translateX(14px) rotate(45deg); }
+}
+
+/* ---------- Оформление формы: еловые веточки + лента ----------
+   Веточки по четырём углам карточки, красно-белая «конфетная»
+   лента змейкой вокруг формы (дрожащий фильтр делает её живой).
+   Фигуры описаны в index.html, размеры и позиции — здесь. */
+
+.auth-wrap {
+  position: relative;
+  z-index: 1; /* оформление и карточка — поверх снежинок */
+  width: 100%;
+  max-width: 380px;
+}
+
+.sprig {
+  position: absolute;
+  width: 150px;
+  height: 150px;
+  pointer-events: none;
+}
+
+/* основание веточки — у внешнего угла, кончик уходит за карточку */
+.sprig-tl { top: -58px; left: -58px; }
+.sprig-tr { top: -58px; right: -58px; transform: scaleX(-1); }
+.sprig-br { right: -58px; bottom: -58px; transform: rotate(180deg); }
+.sprig-bl { left: -58px; bottom: -58px; transform: scaleY(-1); }
+
+.card-decor {
+  position: absolute;
+  /* у svg (заменённого элемента) inset:−64px не сработает — он останется
+     своего внутреннего размера; задаём ширину/высоту явно: карточка + отступ */
+  top: -64px;
+  left: -64px;
+  width: calc(100% + 128px);
+  height: calc(100% + 128px);
+  pointer-events: none;
+}
+
+.ribbon {
+  fill: none;
+  stroke: #d64545;
+  stroke-width: 7;
+  stroke-linecap: round;
+}
+
+.ribbon-stripes {
+  stroke: #fff;
+  stroke-dasharray: 6 11; /* белые «конфетные» полоски поверх красной ленты */
+}
+
+/* defs с фигурами: невидимые, нулевого размера */
 .svg-defs { position: absolute; }
 
+@media (max-width: 480px) {
+  .sprig { width: 110px; height: 110px; }
+  .sprig-tl { top: -42px; left: -42px; }
+  .sprig-tr { top: -42px; right: -42px; }
+  .sprig-br { right: -42px; bottom: -42px; }
+  .sprig-bl { left: -42px; bottom: -42px; }
+  .card-decor { top: -48px; left: -48px; width: calc(100% + 96px); height: calc(100% + 96px); }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .envelope { transition: none; } /* app.js раскладывает неподвижную картинку */
+  .flake, .flake svg { animation: none; } /* app.js раскладывает неподвижную картинку */
 }
 
 /* ---------- Панель пользователя: email + выход ---------- */

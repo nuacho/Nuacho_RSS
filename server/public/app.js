@@ -1097,69 +1097,46 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-/* ---------- Карандашные конвертики на экране входа ----------
-   15 конвертиков возникают в случайных точках экрана: плавно
-   проявляются, повисают, плавно гаснут и позже появляются в новом
-   месте. Размеры, наклон, позиции и тайминги случайны. Фильтр
-   «карандашной» дрожи линий (envelopePencil) описан в index.html. */
+/* ---------- Разноцветные снежинки на экране входа ----------
+   Снежинки разных размеров и цветов падают сверху вниз с лёгким
+   покачиванием и переваливанием. Фигура снежинки (flakeShape)
+   описана в index.html; здесь — случайные параметры каждой. */
 
-function startEnvelopeRain() {
-  const layer = document.getElementById('envelopes');
+function startSnowfall() {
+  const layer = document.getElementById('snow');
   if (!layer || layer.childElementCount) return;
 
   const rand = (min, max) => min + Math.random() * (max - min);
-  const COUNT = 15;
-
-  // Конвертик от руки: слегка кривоватый контур, клапан, два штриха подгиба
-  const makeEnvelope = () => {
-    const el = document.createElement('div');
-    el.className = 'envelope';
-    el.style.width = Math.round(rand(38, 88)) + 'px';
-    el.style.transform = `rotate(${rand(-24, 24).toFixed(1)}deg)`;
-    el.innerHTML =
-      '<svg viewBox="0 0 64 44" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">' +
-      `<g filter="url(#envelopePencil)" stroke-width="${rand(2, 2.8).toFixed(1)}">` +
-      '<path d="M4 7 C22 5.5 44 6 60 7 C61 18 61 29 60 38 C42 39.5 21 39 4 38 C3 28 3 17 4 7 Z"/>' +
-      '<path d="M5 9 C14 15 24 22 32 27 C40 22 50 15 59 9"/>' +
-      '<path d="M8 36 C15 31 22 26 28 22" stroke-width="1.4" opacity="0.45"/>' +
-      '<path d="M56 36 C49 31 42 26 36 22" stroke-width="1.4" opacity="0.45"/>' +
-      '</g></svg>';
-    return el;
-  };
-
-  const placeAt = (el) => { // позиция без видимости: задаётся сразу при создании
-    el.style.left = rand(1, 90).toFixed(1) + '%';
-    el.style.top = rand(2, 88).toFixed(1) + '%';
-  };
-
-  const place = (el) => {
-    placeAt(el);
-    el.style.opacity = rand(0.45, 0.9).toFixed(2);
-  };
-
-  // цикл: проявиться → повисеть → погаснуть → пауза → снова в новом месте
-  const cycle = (el) => {
-    place(el);
-    setTimeout(() => {
-      el.style.opacity = '0';
-      setTimeout(() => cycle(el), rand(2500, 12000));
-    }, rand(2500, 9000));
-  };
-
+  const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+  const COLORS = ['#ffffff', '#ffd7e2', '#cfe9ff', '#e4d8ff', '#d5f5e0', '#fff1c4', '#ffd9c7', '#d2f3ff'];
+  const COUNT = 42;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
   for (let i = 0; i < COUNT; i++) {
-    const el = makeEnvelope();
-    placeAt(el); // конвертик «висит» на месте с самого начала, видимость — по циклу
-    layer.appendChild(el);
+    const el = document.createElement('div');
+    el.className = 'flake';
+    el.style.left = rand(0, 98).toFixed(1) + '%';
+    el.style.fontSize = Math.round(rand(10, 30)) + 'px';
+    el.style.color = pick(COLORS);
+    el.style.opacity = rand(0.55, 0.95).toFixed(2);
+    el.innerHTML = '<svg aria-hidden="true"><use href="#flakeShape"/></svg>';
     if (reduced) {
-      el.style.opacity = rand(0.3, 0.6).toFixed(2); // при reduce-motion — неподвижная картинка
+      el.style.top = rand(2, 96).toFixed(1) + '%'; // при reduce-motion — неподвижная картинка
     } else {
-      setTimeout(() => cycle(el), rand(0, 9000)); // разнесём появления по времени
+      const fall = rand(8, 17);     // секунд на весь путь сверху донизу
+      const sway = rand(2.6, 5.2);  // период покачивания
+      const delay = -rand(0, fall); // отрицательная задержка: старт в середине полёта
+      el.style.animationDuration = fall.toFixed(1) + 's';
+      el.style.animationDelay = delay.toFixed(1) + 's';
+      const svg = el.firstElementChild;
+      svg.style.animationDuration = sway.toFixed(1) + 's';
+      svg.style.animationDelay = delay.toFixed(1) + 's';
     }
+    layer.appendChild(el);
   }
 }
 
-startEnvelopeRain();
+startSnowfall();
 
 /* ---------- Старт: вход и загрузка состояния ---------- */
 
