@@ -633,7 +633,7 @@ footer {
   color: var(--muted);
 }
 
-/* ---------- Карандашный голубь с письмом ----------
+/* ---------- Карандашный голубь с письмом в клюве ----------
    Летает по эллиптической орбите вокруг формы: на дальней
    половине (сверху) — мельче и позади карточки, на ближней
    (снизу) — крупнее и перед ней. */
@@ -687,10 +687,17 @@ footer {
   50%, 100%  { transform: scaleX(-1); }
 }
 
-/* взмахи крыла вокруг «плеча» */
+/* взмахи крыльев вокруг «плеча»: дальнее крыло позади тела,
+   машет синхронно, как у настоящей птицы */
 .dove-wing {
   transform-box: view-box;
-  transform-origin: 80px 50px;
+  transform-origin: 74px 46px;
+  animation: dove-flap 0.5s ease-in-out infinite alternate;
+}
+
+.dove-wing-far {
+  transform-box: view-box;
+  transform-origin: 77px 44px;
   animation: dove-flap 0.5s ease-in-out infinite alternate;
 }
 
@@ -699,8 +706,20 @@ footer {
   to   { transform: rotate(-25deg); }
 }
 
+/* письмо покачивается в клюве вокруг точки хвата */
+.dove-letter {
+  transform-box: view-box;
+  transform-origin: 33px 41px;
+  animation: dove-letter-sway 2.6s ease-in-out infinite alternate;
+}
+
+@keyframes dove-letter-sway {
+  from { transform: rotate(4deg); }
+  to   { transform: rotate(-5deg); }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .dove-flight, .dove-facing, .dove-wing { animation: none; }
+  .dove-flight, .dove-facing, .dove-wing, .dove-wing-far, .dove-letter { animation: none; }
   .dove-flight {
     transform: translate(calc(var(--rx) * 0.75), calc(var(--ry) * -0.6)) scale(0.7);
     opacity: 0.75;
