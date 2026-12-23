@@ -84,6 +84,7 @@ const appScreen = document.getElementById('app-screen');
 const authForm = document.getElementById('auth-form');
 const authEmail = document.getElementById('auth-email');
 const authPassword = document.getElementById('auth-password');
+const authPassword2 = document.getElementById('auth-password2');
 const authError = document.getElementById('auth-error');
 const authSubmit = document.getElementById('auth-submit');
 const authNote = document.getElementById('auth-note');
@@ -102,6 +103,9 @@ function setAuthMode(mode) {
   authSubmit.textContent = login ? 'Войти' : 'Зарегистрироваться';
   authPassword.setAttribute('autocomplete', login ? 'current-password' : 'new-password');
   authPassword.placeholder = login ? 'Пароль' : 'Пароль (минимум 8 символов)';
+  // Повтор пароля нужен только при регистрации
+  authPassword2.hidden = login;
+  if (login) authPassword2.value = '';
   authNote.hidden = login;
   authError.hidden = true;
 }
@@ -112,6 +116,14 @@ tabRegister.addEventListener('click', () => setAuthMode('register'));
 authForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   authError.hidden = true;
+  // При регистрации сверяем пароль с повтором — защита от опечатки
+  if (authMode === 'register' && authPassword.value !== authPassword2.value) {
+    authError.textContent = 'Пароли не совпадают';
+    authError.hidden = false;
+    authPassword2.value = '';
+    authPassword2.focus();
+    return;
+  }
   authSubmit.disabled = true;
   try {
     const data = await apiCall('POST', authMode === 'login' ? '/api/auth/login' : '/api/auth/register', {
@@ -119,6 +131,7 @@ authForm.addEventListener('submit', async (e) => {
       password: authPassword.value,
     });
     authPassword.value = '';
+    authPassword2.value = '';
     await enterReader(data.email);
   } catch (err) {
     authError.textContent = err.message;

@@ -33,6 +33,7 @@
       <form id="auth-form" autocomplete="on">
         <input id="auth-email" type="email" placeholder="Email" required autocomplete="email" spellcheck="false">
         <input id="auth-password" type="password" placeholder="Пароль (минимум 8 символов)" required minlength="8" autocomplete="current-password">
+        <input id="auth-password2" type="password" placeholder="Повторите пароль" minlength="8" autocomplete="new-password" hidden>
         <div id="auth-error" class="auth-error" hidden></div>
         <button type="submit" id="auth-submit">Войти</button>
       </form>
