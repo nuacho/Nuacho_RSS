@@ -527,7 +527,7 @@ footer {
 
 .auth-screen {
   position: relative;
-  overflow: hidden; /* орбита голубя обрезается краями экрана */
+  overflow: hidden; /* конвертики обрезаются краями экрана */
   display: flex;
   align-items: center;
   justify-content: center;
@@ -540,7 +540,7 @@ footer {
 
 .auth-card {
   position: relative;
-  z-index: 1; /* карточка перекрывает голубя на дальней половине орбиты */
+  z-index: 1; /* карточка перекрывает конвертики, летящие позади неё */
   width: 100%;
   max-width: 380px;
   padding: 28px 26px;
@@ -633,97 +633,39 @@ footer {
   color: var(--muted);
 }
 
-/* ---------- Карандашный голубь с письмом в клюве ----------
-   Летает по эллиптической орбите вокруг формы: на дальней
-   половине (сверху) — мельче и позади карточки, на ближней
-   (снизу) — крупнее и перед ней. */
+/* ---------- Карандашные конвертики ----------
+   15 конвертиков случайно появляются в разных частях экрана:
+   плавно проявляются (fade), повисают, плавно гаснут и позже
+   возникают в новом месте. Размеры, наклон и позиции случайны —
+   их задаёт app.js. */
 
-.dove-orbit {
+.envelopes {
   position: absolute;
   inset: 0;
+  overflow: hidden; /* конвертики у края экрана аккуратно обрезаются */
   pointer-events: none;
-  --rx: clamp(140px, 32vw, 380px);
-  --ry: clamp(120px, 26vh, 250px);
-  color: #5f7183; /* графит с голубоватым оттенем */
+  color: #5f7183; /* графит с голубоватым оттенком */
 }
 
-:root[data-theme="dark"] .dove-orbit { color: #94a8bd; }
+:root[data-theme="dark"] .envelopes { color: #94a8bd; }
 
-.dove-svg {
+.envelope {
+  position: absolute;
+  opacity: 0;
+  transition: opacity 1.4s ease; /* плавное появление и исчезновение */
+}
+
+.envelope svg {
   display: block;
   width: 100%;
   height: auto;
 }
 
-.dove-flight {
-  --dove-w: clamp(88px, 11vw, 124px);
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: var(--dove-w);
-  margin-left: calc(var(--dove-w) / -2);
-  margin-top: calc(var(--dove-w) * -0.41); /* половина высоты (viewBox 170x140) */
-  animation: dove-orbit 26s linear infinite;
-}
-
-@keyframes dove-orbit {
-  0%     { transform: translate(var(--rx), 0) scale(1);                 opacity: 0.85; z-index: 0; }
-  12.5%  { transform: translate(calc(var(--rx) * 0.707),  calc(var(--ry) * -0.707)) scale(0.68); opacity: 0.72; z-index: 0; }
-  25%    { transform: translate(0, calc(var(--ry) * -1)) scale(0.55);   opacity: 0.6;  z-index: 0; }
-  37.5%  { transform: translate(calc(var(--rx) * -0.707), calc(var(--ry) * -0.707)) scale(0.68); opacity: 0.72; z-index: 0; }
-  50%    { transform: translate(calc(var(--rx) * -1), 0) scale(1);      opacity: 0.85; z-index: 3; }
-  62.5%  { transform: translate(calc(var(--rx) * -0.707), calc(var(--ry) * 0.707)) scale(1.32); opacity: 0.95; z-index: 3; }
-  75%    { transform: translate(0, var(--ry)) scale(1.45);              opacity: 1;    z-index: 3; }
-  87.5%  { transform: translate(calc(var(--rx) * 0.707), calc(var(--ry) * 0.707)) scale(1.32); opacity: 0.95; z-index: 3; }
-  100%   { transform: translate(var(--rx), 0) scale(1);                 opacity: 0.85; z-index: 0; }
-}
-
-/* разворот по пути движения: влево — как нарисован, вправо — зеркально.
-   Скачок в 50% происходит на левой точке орбиты, вдали от карточки */
-.dove-facing { animation: dove-facing 26s linear infinite; }
-
-@keyframes dove-facing {
-  0%, 49.99% { transform: scaleX(1); }
-  50%, 100%  { transform: scaleX(-1); }
-}
-
-/* взмахи крыльев вокруг «плеча»: дальнее крыло позади тела,
-   машет синхронно, как у настоящей птицы */
-.dove-wing {
-  transform-box: view-box;
-  transform-origin: 74px 46px;
-  animation: dove-flap 0.5s ease-in-out infinite alternate;
-}
-
-.dove-wing-far {
-  transform-box: view-box;
-  transform-origin: 77px 44px;
-  animation: dove-flap 0.5s ease-in-out infinite alternate;
-}
-
-@keyframes dove-flap {
-  from { transform: rotate(5deg); }
-  to   { transform: rotate(-25deg); }
-}
-
-/* письмо покачивается в клюве вокруг точки хвата */
-.dove-letter {
-  transform-box: view-box;
-  transform-origin: 33px 41px;
-  animation: dove-letter-sway 2.6s ease-in-out infinite alternate;
-}
-
-@keyframes dove-letter-sway {
-  from { transform: rotate(4deg); }
-  to   { transform: rotate(-5deg); }
-}
+/* defs с фильтром «карандаша»: невидимые, нулевого размера */
+.svg-defs { position: absolute; }
 
 @media (prefers-reduced-motion: reduce) {
-  .dove-flight, .dove-facing, .dove-wing, .dove-wing-far, .dove-letter { animation: none; }
-  .dove-flight {
-    transform: translate(calc(var(--rx) * 0.75), calc(var(--ry) * -0.6)) scale(0.7);
-    opacity: 0.75;
-  }
+  .envelope { transition: none; } /* app.js раскладывает неподвижную картинку */
 }
 
 /* ---------- Панель пользователя: email + выход ---------- */
