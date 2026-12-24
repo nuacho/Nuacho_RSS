@@ -380,31 +380,81 @@ addForm.addEventListener('submit', async (e) => {
   }
 });
 
-/* ---------- Экспорт / импорт подписок ----------
-   Формат файла: { app: 'rss-reader', version: 1, exportedAt: …, sources: [{url, name}] }.
-   Тем же файлом можно перенести подписки из десктопной версии и обратно. */
+/* ---------- Экспорт / импорт подписок (OPML + JSON) ----------
+   Экспорт строит стандартный файл OPML 2.0 — его импортирует любой
+   RSS-ридер (Feedly, Inoreader, Thunderbird и т.п.). Импорт принимает
+   и OPML, и старый формат JSON ({ app: 'rss-reader', …, sources: [{url, name}] }),
+   поэтому подписки из десктопной версии тоже подхватываются. */
 
 const exportBtn = document.getElementById('export-subs');
 const importBtn = document.getElementById('import-subs');
 const importFileInput = document.getElementById('import-file');
 
-exportBtn.addEventListener('click', () => {
-  const payload = {
-    app: 'rss-reader',
-    version: 1,
-    exportedAt: new Date().toISOString(),
-    sources: sources.map((s) => ({ url: s.url, name: s.name || '' })),
+/** Экранирует значение для вставки в XML-атрибут */
+function xmlEscape(value) {
+  return String(value).replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[ch]));
+}
+
+/** Собирает OPML 2.0 из списка источников [{url, name}] */
+function buildOpml(list) {
+  const outlines = list.map((s) => {
+    const title = s.name || s.url; // без названия показываем ссылку
+    return '    <outline text="' + xmlEscape(title) + '" type="rss"' +
+      ' xmlUrl="' + xmlEscape(s.url) + '"/>';
+  }).join('\n');
+  return '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<opml version="2.0">\n' +
+    '  <head>\n' +
+    '    <title>Подписки RSS Reader</title>\n' +
+    '    <dateCreated>' + new Date().toUTCString() + '</dateCreated>\n' +
+    '  </head>\n' +
+    '  <body>\n' + outlines + '\n  </body>\n' +
+    '</opml>\n';
+}
+
+/** Разбирает OPML: все outline с xmlUrl, включая лежащие в папках */
+function parseOpml(text) {
+  const doc = new DOMParser().parseFromString(text, 'text/xml');
+  if (doc.querySelector('parsererror')) throw new Error('это не корректный OPML-файл');
+  const body = doc.getElementsByTagName('body')[0];
+  if (!body) throw new Error('в файле нет списка подписок (нет <body>)');
+  const out = [];
+  const walk = (node) => {
+    for (const el of node.children) {
+      if (el.tagName.toLowerCase() !== 'outline') continue;
+      const url = el.getAttribute('xmlUrl') || el.getAttribute('xmlurl');
+      if (url) {
+        const name = el.getAttribute('text') || el.getAttribute('title') || '';
+        out.push({ url: url.trim(), name: name.trim() });
+      }
+      walk(el); // вложенные папки
+    }
   };
-  const json = JSON.stringify(payload, null, 2);
-  const blob = new Blob([json], { type: 'application/json' });
+  walk(body);
+  return out;
+}
+
+/** Разбирает файл подписок (OPML или JSON) в список [{url, name}] */
+function parseSubscriptions(text) {
+  if (text.trimStart().startsWith('<')) return parseOpml(text);
+  const data = JSON.parse(text); // невалидный JSON — исключение пойдёт выше
+  const arr = Array.isArray(data) ? data : (data && Array.isArray(data.sources) ? data.sources : null);
+  if (!arr) throw new Error('это не файл подписок');
+  return arr;
+}
+
+exportBtn.addEventListener('click', () => {
+  const blob = new Blob([buildOpml(sources)], { type: 'text/x-opml;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'rss-subscriptions.json';
+  a.download = 'rss-subscriptions.opml';
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-  showStatus('Подписки (' + sources.length + ') экспортированы в файл', 'info');
+  showStatus('Подписки (' + sources.length + ') экспортированы в OPML', 'info');
 });
 
 importBtn.addEventListener('click', () => importFileInput.click());
@@ -418,12 +468,10 @@ importFileInput.addEventListener('change', async () => {
   let skipped = 0;
   let failed = 0;
   try {
-    const data = JSON.parse(await file.text());
-    const arr = Array.isArray(data) ? data : (data && Array.isArray(data.sources) ? data.sources : null);
-    if (!arr) throw new Error('это не файл подписок');
+    const list = parseSubscriptions(await file.text());
 
     const known = new Set(sources.map((s) => s.url));
-    for (const s of arr) {
+    for (const s of list) {
       if (!s || typeof s.url !== 'string' || !s.url.trim()) { skipped++; continue; }
       const url = s.url.trim();
       if (known.has(url)) { skipped++; continue; } // дубликат — пропускаем
