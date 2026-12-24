@@ -312,19 +312,34 @@ async function readLocalFeed(rawPath) {
 async function fetchRemoteFeed(target) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  const headers = {
+    'User-Agent': USER_AGENT,
+    Accept: 'application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8',
+  };
   try {
     const resp = await fetch(target, {
       signal: controller.signal,
       redirect: 'follow',
-      headers: {
-        'User-Agent': USER_AGENT,
-        Accept: 'application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8',
-      },
+      headers,
     });
     if (!resp.ok) {
       return { error: 'Сервер потока ответил ошибкой: ' + resp.status + ' ' + (resp.statusText || '') };
     }
-    return { xml: await resp.text() };
+    let xml = await resp.text();
+    // некоторые CDN (например, DDoS-Guard у lifehacker.ru) отдают для URL фида
+    // закешированный пустой ответ: 200 и 0 байт. Пустое тело никогда не валидный
+    // фид, поэтому один раз повторяем запрос с cache-buster параметром.
+    if (!xml.trim()) {
+      const retryUrl = new URL(target);
+      retryUrl.searchParams.set('_cb', String(Date.now()));
+      const retry = await fetch(retryUrl, {
+        signal: controller.signal,
+        redirect: 'follow',
+        headers,
+      });
+      if (retry.ok) xml = await retry.text();
+    }
+    return { xml };
   } catch (err) {
     if (err.name === 'AbortError') return { error: 'Поток не ответил за ' + FETCH_TIMEOUT_MS / 1000 + ' секунд' };
     return { error: 'Не удалось загрузить поток: ' + err.message };
