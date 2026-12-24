@@ -154,6 +154,16 @@ function renderSources() {
     btn.className = 'source-name';
     btn.textContent = src.name || src.url;
 
+    // Родная иконка сайта слева от названия: сервер скачивает её через
+    // /api/favicon и кэширует; не загрузилась — картинка скрывается сама
+    const icon = document.createElement('img');
+    icon.className = 'source-icon';
+    icon.setAttribute('loading', 'lazy');
+    icon.alt = '';
+    icon.src = '/api/favicon?url=' + encodeURIComponent(src.url);
+    icon.addEventListener('error', () => icon.remove(), { once: true });
+    btn.insertBefore(icon, btn.firstChild);
+
     // Бейдж: если появились непрочитанные посты — жирное имя и счётчик «(N)»
     const newCount = newCounts[src.url];
     if (newCount) {

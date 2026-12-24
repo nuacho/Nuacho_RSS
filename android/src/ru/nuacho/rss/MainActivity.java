@@ -377,7 +377,10 @@ public class MainActivity extends Activity {
         }
         String mime = result.contentType == null ? "application/octet-stream" : result.contentType;
         Map<String, String> headers = new HashMap<>();
-        headers.put("Cache-Control", "no-store");
+        // Иконки сайтов неизменны — позволяем WebView кэшировать их на сутки
+        // (иначе каждый ре-рендер столбика источников заново запрашивал бы
+        // иконки всех видимых источников). Остальное — no-store.
+        headers.put("Cache-Control", path.startsWith("/api/favicon") ? "public, max-age=86400" : "no-store");
         boolean text = mime.startsWith("text/") || mime.contains("json");
         return new WebResourceResponse(mime, text ? "utf-8" : null, result.status, "OK", headers,
                 new ByteArrayInputStream(result.body));

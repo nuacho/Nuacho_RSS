@@ -332,6 +332,16 @@ h1 {
   font-weight: 600;
 }
 
+.source-icon {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  margin-right: 6px;
+  border-radius: 3px;
+  vertical-align: -3px;
+  object-fit: contain;
+}
+
 .source-remove {
   flex: 0 0 auto;
   width: 26px;

@@ -8,6 +8,7 @@
 // GET /api/article?url=<ссылка> — текст статьи со страницы (если в фиде description пуст)
 // GET /api/preview?url=<ссылка> — превью-картинка поста (og:image) со страницы статьи
 // GET /api/img?url=<ссылка>  — прокси картинок статей (некоторые CDN блокируют их по регионам)
+// GET /api/favicon?url=<ссылка> — родная иконка сайта для столбика источников
 // GET /sample.xml            — демо-поток (работает без интернета)
 
 const http = require('http');
@@ -375,6 +376,75 @@ async function handleImgApi(req, res, url) {
   sendImage(res, contentType, buf, req.method);
 }
 
+/**
+ * Родные иконки сайтов для столбика источников: /api/favicon?url=<ссылка на фид>.
+ * Сервер достаёт хост из ссылки и скачивает иконку через сервис Google
+ * (www.google.com/s2/favicons), кэширует байты в imgCache (сутки). Иконки
+ * маленькие и публичные — запрос к самому сайту не нужен, сервис уже знает
+ * почти про все домены. Не удалось получить — 404/502, фронтенд скрывает
+ * картинку (onerror), строка источника остаётся без иконки.
+ */
+async function handleFaviconApi(req, res, url) {
+  const raw = (url.searchParams.get('url') || '').trim();
+  if (!raw) {
+    sendJson(res, 400, { error: 'Укажите ссылку: /api/favicon?url=https://example.com/rss' });
+    return;
+  }
+  let host = '';
+  try { host = new URL(raw).hostname; } catch { /* относительная ссылка (демо-фид) — хоста нет */ }
+  if (!host) {
+    sendJson(res, 404, { error: 'Иконка есть только для http/https-ссылок: ' + raw });
+    return;
+  }
+
+  const iconUrl = 'https://www.google.com/s2/favicons?domain=' + encodeURIComponent(host) + '&sz=64';
+  const hit = imgCache.get(iconUrl);
+  if (hit && Date.now() - hit.fetchedAt < IMG_CACHE_TTL_MS) {
+    sendImage(res, hit.contentType, hit.buf, req.method);
+    return;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), IMG_FETCH_TIMEOUT_MS);
+  let resp;
+  try {
+    resp = await fetch(iconUrl, {
+      signal: controller.signal,
+      redirect: 'follow', // s2/favicons отвечает 301-редиректом на t*.gstatic.com
+      headers: {
+        'User-Agent': USER_AGENT,
+        Accept: 'image/avif,image/webp,image/apng,image/*;q=0.8,*/*;q=0.7',
+      },
+    });
+  } catch (err) {
+    sendJson(res, 502, {
+      error: err.name === 'AbortError'
+        ? 'Сервис иконок не ответил за ' + IMG_FETCH_TIMEOUT_MS / 1000 + ' секунд'
+        : 'Не удалось загрузить иконку: ' + err.message,
+    });
+    return;
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (!resp.ok) {
+    sendJson(res, 404, { error: 'Сервис иконок ответил ошибкой: ' + resp.status + ' ' + (resp.statusText || '') });
+    return;
+  }
+  const contentType = (resp.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  if (!contentType.startsWith('image/')) {
+    sendJson(res, 404, { error: 'Сервис иконок вернул не картинку: ' + (contentType || 'content-type неизвестен') });
+    return;
+  }
+  const buf = Buffer.from(await resp.arrayBuffer());
+  if (buf.length > IMG_MAX_BYTES) {
+    sendJson(res, 413, { error: 'Иконка слишком большая (больше ' + IMG_MAX_BYTES / 1024 / 1024 + ' МБ)' });
+    return;
+  }
+  imgCacheSet(iconUrl, { buf, contentType, fetchedAt: Date.now() });
+  sendImage(res, contentType, buf, req.method);
+}
+
 function sendImage(res, contentType, buf, method) {
   res.writeHead(200, {
     'Content-Type': contentType || 'application/octet-stream',
@@ -435,6 +505,8 @@ const server = http.createServer(async (req, res) => {
       await handlePreviewApi(req, res, url);
     } else if (url.pathname === '/api/img') {
       await handleImgApi(req, res, url);
+    } else if (url.pathname === '/api/favicon') {
+      await handleFaviconApi(req, res, url);
     } else {
       await serveStatic(req, res, url.pathname);
     }
