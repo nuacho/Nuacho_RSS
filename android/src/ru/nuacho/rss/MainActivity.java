@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -23,6 +25,8 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import org.json.JSONObject;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -30,48 +34,63 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.zip.GZIPInputStream;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
- * Обёртка над WebView для RSS-читалки.
+ * Обёртка над WebView для RSS-читалки — клиента сервера rss.nuacho.top.
  *
- * Веб-приложение (тот же фронтенд, что и на десктопе) лежит в assets и открывается
- * по фиктивному https-origину appassets.androidplatform.net — так localStorage
- * работает как положено, без AndroidX. Запросы к /native/raw?url=... перехватываются
- * и проксируются через HttpURLConnection (в обход CORS). Парсинг потоков делает
- * фронтенд сам (RSSParser / RSSArticle из assets).
+ * Серверный фронтенд (server/public) лежит в assets и открывается по фиктивному
+ * https-origину appassets.androidplatform.net — так localStorage работает как
+ * положено, без AndroidX. Запросы /api/* перехватывает native-shim.js и отправляет
+ * через AndroidBridge.apiRequest на нативный поток (ServerApiClient -> HttpURLConnection
+ * к https://rss.nuacho.top): так работают все методы (GET/POST/PATCH/DELETE) и
+ * сессионная cookie rss_sess хранится в SharedPreferences и переживает перезапуск.
+ * Сессия и источники пользователя живут на сервере, под каждым аккаунтом — свои данные.
  */
 public class MainActivity extends Activity {
 
     private static final String APP_ASSETS_HOST = "appassets.androidplatform.net";
     private static final String START_URL = "https://" + APP_ASSETS_HOST + "/index.html";
+    private static final String SERVER_BASE = "https://rss.nuacho.top";
     private static final String USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 " +
-            "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36 NuachoRSS/1.0";
+            "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36 NuachoRSS/1.3";
     private static final int REQUEST_OPEN_FILE = 1001;
-    private static final int MAX_REDIRECTS = 8;
 
     // Цвета фона тем — чтобы статус-бар не диссонировал с содержимым
     private static final int DARK_BG = 0xFF14161A;   // --bg тёмной темы
     private static final int LIGHT_BG = 0xFFF6F7F9;  // --bg светлой темы
 
     private WebView webView;
+    private SharedPreferences prefs;
+    private ServerApiClient apiClient;
+    private ExecutorService ioPool;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        // Сессия сервера: сохраняем cookie rss_sess, чтобы вход переживал перезапуск
+        prefs = getSharedPreferences("rss-account", MODE_PRIVATE);
+        apiClient = new ServerApiClient(SERVER_BASE, USER_AGENT);
+        apiClient.setSessionCookie(prefs.getString("session_cookie", ""));
+        ioPool = Executors.newFixedThreadPool(8); // запросы к API — вне UI-потока
+
+        // chrome://inspect включаем только в debuggable-сборках
+        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            WebView.setWebContentsDebuggingEnabled(true);
+        }
 
         webView = new WebView(this);
         setContentView(webView);
 
         WebSettings s = webView.getSettings();
         s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);                       // localStorage: подписки, прочитанное, тема
+        s.setDomStorageEnabled(true);                       // localStorage: тема и свёрнутые папки
         s.setAllowFileAccess(false);                        // всё отдаём из assets через перехват
         s.setSupportMultipleWindows(true);                  // ссылки с target="_blank"
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW); // в старых фидах http-картинки
@@ -87,7 +106,7 @@ public class MainActivity extends Activity {
     }
 
     /* ------------------------------------------------------------------ */
-    /* Перехват запросов: assets + нативный прокси                        */
+    /* Перехват запросов: всё из assets                                    */
     /* ------------------------------------------------------------------ */
 
     private class MainWebViewClient extends WebViewClient {
@@ -96,12 +115,9 @@ public class MainActivity extends Activity {
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             Uri uri = request.getUrl();
             if (!APP_ASSETS_HOST.equals(uri.getHost())) {
-                return null; // не наш origins — пусть WebView разбирается сам
+                return null; // не наш origins (картинки статей) — пусть WebView грузит сам
             }
             String path = uri.getPath() == null ? "/" : uri.getPath();
-            if (path.startsWith("/native/raw")) {
-                return proxyFetch(uri.getQueryParameter("url"));
-            }
             return serveAsset(path);
         }
 
@@ -194,11 +210,22 @@ public class MainActivity extends Activity {
     /** Кладёт байты файла в #import-file и запускает обработчик импорта на странице. */
     private void feedFileToPage(byte[] bytes) {
         String b64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
+        // OPML начинается с '<', JSON — с '{'/'['; BOM и пробелы пропускаем
+        String head = "";
+        for (byte b : bytes) {
+            int c = b & 0xFF;
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == 0xEF || c == 0xBB || c == 0xBF) continue;
+            head = String.valueOf((char) c);
+            break;
+        }
+        boolean isOpml = "<".equals(head);
+        String name = isOpml ? "rss-subscriptions.opml" : "rss-subscriptions.json";
+        String mime = isOpml ? "text/x-opml" : "application/json";
         String js = "(function(){try{" +
                 "var b64='" + b64 + "';" +
                 "var bin=atob(b64);var arr=new Uint8Array(bin.length);" +
                 "for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);" +
-                "var file=new File([arr],'rss-subscriptions.json',{type:'application/json'});" +
+                "var file=new File([arr],'"+ name +"',{type:'"+ mime +"'});" +
                 "var dt=new DataTransfer();dt.items.add(file);" +
                 "var input=document.getElementById('import-file');" +
                 "if(!input)return;" +
@@ -214,35 +241,82 @@ public class MainActivity extends Activity {
 
     private class AndroidBridge {
 
-        /** Экспорт подписок: в «Загрузки» (API 29+), иначе в каталог приложения. */
+        /**
+         * Запрос к API сервера — вне UI-потока (их много: refreshAllSources
+         * шлёт по запросу на каждый источник). Ответ уходит в JS через
+         * window.__nativeApiRespond(id, envelope); ошибки — envelope.error.
+         */
         @JavascriptInterface
-        public void exportSubs(final String json) {
+        public void apiRequest(final int id, final String method, final String path, final String bodyB64) {
+            ioPool.execute(new Runnable() {
+                @Override
+                public void run() {
+                    String envelope;
+                    try {
+                        String body = null;
+                        if (bodyB64 != null && !bodyB64.isEmpty()) {
+                            body = new String(Base64.decode(bodyB64, Base64.NO_WRAP), "UTF-8");
+                        }
+                        ServerApiClient.Result result = apiClient.request(method, path, body);
+                        // Сохраняем cookie: сервер её обновляет при входе и гасит при выходе
+                        prefs.edit().putString("session_cookie", apiClient.getSessionCookie()).apply();
+                        JSONObject env = new JSONObject();
+                        env.put("status", result.status);
+                        if (result.contentType != null) env.put("contentType", result.contentType);
+                        env.put("bodyB64", Base64.encodeToString(result.body, Base64.NO_WRAP));
+                        envelope = env.toString();
+                    } catch (Exception e) {
+                        try {
+                            JSONObject env = new JSONObject();
+                            env.put("error", String.valueOf(e.getMessage()));
+                            envelope = env.toString();
+                        } catch (Exception inner) {
+                            envelope = "{\"error\":\"internal\"}";
+                        }
+                    }
+                    final String js = "window.__nativeApiRespond(" + id + "," + envelope + ");";
+                    if (webView != null) webView.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (webView != null) webView.evaluateJavascript(js, null);
+                        }
+                    });
+                }
+            });
+        }
+
+        /** Экспорт файла (OPML подписок): в «Загрузки» (API 29+), иначе в каталог приложения. */
+        @JavascriptInterface
+        public void exportFile(final String name, final String mime, final String text) {
+            // Имя файла — только безопасные символы, без путей
+            String safeName = name == null ? "export.txt" : name.replaceAll("[^A-Za-z0-9._-]", "_");
+            String safeMime = (mime == null || mime.trim().isEmpty()) ? "application/octet-stream" : mime.trim();
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
                     try {
                         if (Build.VERSION.SDK_INT >= 29) {
                             ContentValues cv = new ContentValues();
-                            cv.put(MediaStore.Downloads.DISPLAY_NAME, "rss-subscriptions.json");
-                            cv.put(MediaStore.Downloads.MIME_TYPE, "application/json");
+                            cv.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
+                            cv.put(MediaStore.Downloads.MIME_TYPE, safeMime);
                             cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
                             Uri target = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
                             if (target != null) {
                                 OutputStream out = getContentResolver().openOutputStream(target);
                                 if (out != null) {
-                                    try { out.write(json.getBytes("UTF-8")); } finally { out.close(); }
-                                    return; // успех — сообщение покажет само приложение
+                                    try { out.write(text.getBytes("UTF-8")); } finally { out.close(); }
+                                    return; // успех — сообщение покажет сама страница
                                 }
                             }
                         }
                         // Запасной путь (API < 29 или MediaStore отказал)
                         File dir = getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS);
-                        File file = new File(dir, "rss-subscriptions.json");
+                        File file = new File(dir, safeName);
                         OutputStream out = new FileOutputStream(file);
-                        try { out.write(json.getBytes("UTF-8")); } finally { out.close(); }
-                        toast("Подписки сохранены: " + file.getAbsolutePath());
+                        try { out.write(text.getBytes("UTF-8")); } finally { out.close(); }
+                        toast("Файл сохранён: " + file.getAbsolutePath());
                     } catch (Exception e) {
-                        toast("Не удалось сохранить подписки: " + e.getMessage());
+                        toast("Не удалось сохранить файл: " + e.getMessage());
                     }
                 }
             });
@@ -306,100 +380,6 @@ public class MainActivity extends Activity {
         return "application/octet-stream";
     }
 
-    /* ------------------------------------------------------------------ */
-    /* нативный прокси: /native/raw?url=...                              */
-    /* ------------------------------------------------------------------ */
-
-    private WebResourceResponse proxyFetch(String target) {
-        if (target == null || target.trim().isEmpty()) {
-            return errorResponse(400, "Не указан url");
-        }
-        String current = target.trim();
-        try {
-            for (int i = 0; i < MAX_REDIRECTS; i++) {
-                URL url = new URL(current);
-                String scheme = url.getProtocol();
-                if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
-                    return errorResponse(400, "Поддерживаются только http и https");
-                }
-                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                conn.setInstanceFollowRedirects(false); // редиректы ходим сами: HttpURLConnection не переходит между http и https
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(20000);
-                conn.setRequestProperty("User-Agent", USER_AGENT);
-                conn.setRequestProperty("Accept",
-                        "application/rss+xml, application/atom+xml, application/xml, text/xml, text/html, */*");
-                conn.setRequestProperty("Accept-Language", "ru,en;q=0.8");
-                conn.setRequestProperty("Accept-Encoding", "gzip");
-
-                int code = conn.getResponseCode();
-                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-                    String location = conn.getHeaderField("Location");
-                    conn.disconnect();
-                    if (location == null || location.trim().isEmpty()) break;
-                    current = new URL(url, location.trim()).toString(); // разрешаем относительные Location
-                    continue;
-                }
-
-                String reason = conn.getResponseMessage();
-                if (reason == null) reason = (code >= 400) ? "Error" : "OK";
-
-                InputStream raw = (code >= 400) ? conn.getErrorStream() : conn.getInputStream();
-                if (raw == null) raw = new ByteArrayInputStream(new byte[0]);
-                String contentEncoding = conn.getContentEncoding();
-                InputStream in = raw;
-                if (contentEncoding != null && contentEncoding.toLowerCase(Locale.US).contains("gzip")) {
-                    in = new GZIPInputStream(raw);
-                }
-
-                String contentType = conn.getContentType();
-                String mime = "application/octet-stream";
-                String charset = "UTF-8";
-                if (contentType != null && !contentType.trim().isEmpty()) {
-                    String[] parts = contentType.split(";");
-                    mime = parts[0].trim().toLowerCase(Locale.US);
-                    for (int p = 1; p < parts.length; p++) {
-                        String attr = parts[p].trim().toLowerCase(Locale.US);
-                        if (attr.startsWith("charset=")) {
-                            charset = attr.substring("charset=".length()).trim();
-                        }
-                    }
-                }
-
-                Map<String, String> headers = new HashMap<>();
-                headers.put("Cache-Control", "no-store");
-
-                boolean binary = mime.startsWith("image/") || mime.startsWith("video/")
-                        || mime.startsWith("audio/") || mime.startsWith("font/");
-                if (binary) {
-                    return new WebResourceResponse(mime, null, code, reason, headers, in);
-                }
-                // Текст: декодируем в заявленной кодировке и отдаём как UTF-8 (иначе кириллица в win-1251 фидах ломается)
-                String body = readText(in, charset);
-                byte[] utf8 = body.getBytes("UTF-8");
-                return new WebResourceResponse(mime, "utf-8", code, reason, headers,
-                        new ByteArrayInputStream(utf8));
-            }
-            return errorResponse(502, "Слишком много перенаправлений");
-        } catch (Exception e) {
-            return errorResponse(502, "Сеть недоступна: " + e.getMessage());
-        }
-    }
-
-    private String readText(InputStream in, String charset) throws IOException {
-        ByteArrayOutputStream buf = new ByteArrayOutputStream();
-        byte[] chunk = new byte[8192];
-        int n;
-        while ((n = in.read(chunk)) > 0) buf.write(chunk, 0, n);
-        byte[] raw = buf.toByteArray();
-        String cs = (charset == null || charset.trim().isEmpty()) ? "UTF-8" : charset.trim();
-        try {
-            return new String(raw, cs);
-        } catch (Exception e) {
-            return new String(raw, "UTF-8"); // неизвестная кодировка — считаем UTF-8
-        }
-    }
-
     private WebResourceResponse errorResponse(int code, String message) {
         Map<String, String> headers = new HashMap<>();
         headers.put("Cache-Control", "no-store");
@@ -455,6 +435,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (ioPool != null) {
+            ioPool.shutdownNow();
+            ioPool = null;
+        }
         if (webView != null) {
             webView.stopLoading();
             webView.destroy();

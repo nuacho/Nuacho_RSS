@@ -33,10 +33,22 @@ $classes = Join-Path $Build 'classes'
 $dex     = Join-Path $Build 'dex'
 New-Item -ItemType Directory -Path $assets, $classes, $dex -Force | Out-Null
 
-# 1. Assets: копия веб-приложения + парсеры из корня проекта (как их подключает index.html)
-Copy-Item (Join-Path $Rss 'public\*') $assets -Recurse -Force
+# 1. Assets: серверный фронтенд (server/public — APK работает клиентом rss.nuacho.top)
+#    + парсеры из корня проекта + shim моста к нативному API
+Copy-Item (Join-Path $Rss 'server\public\*') $assets -Recurse -Force
 Copy-Item (Join-Path $Rss 'feedParser.js') $assets -Force
 Copy-Item (Join-Path $Rss 'articleExtractor.js') $assets -Force
+Copy-Item (Join-Path $Root 'native-shim.js') $assets -Force
+
+# 1b. Подключаем shim ДО app.js: он перехватывает fetch('/api/*') и выводит через
+#     AndroidBridge на нативный HTTP-клиент (в браузере без моста — pass-through)
+$index = Join-Path $assets 'index.html'
+$html = [System.IO.File]::ReadAllText($index)
+$marker = '<script src="/app.js"></script>'
+if (-not $html.Contains($marker)) { throw 'В server/public/index.html не нашёл <script src="/app.js">' }
+$html = $html.Replace($marker, '<script src="/native-shim.js"></script>' + "`n  " + $marker)
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::WriteAllText($index, $html, $utf8NoBom)
 
 # 2. Ресурсы: compile + link (APK с манифестом, ресурсами и assets)
 $res = Join-Path $Root 'res'

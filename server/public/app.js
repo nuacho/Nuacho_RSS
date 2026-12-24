@@ -569,7 +569,15 @@ function dedupeKey(url) {
 }
 
 exportBtn.addEventListener('click', () => {
-  const blob = new Blob([buildOpml(sources)], { type: 'text/x-opml;charset=utf-8' });
+  const opml = buildOpml(sources);
+  // Внутри APK скачивание через blob не работает — файл отдаём нативному мосту
+  // (сохранит в «Загрузки»); в браузере моста нет — обычная ссылка с download
+  if (window.AndroidBridge && typeof window.AndroidBridge.exportFile === 'function') {
+    window.AndroidBridge.exportFile('rss-subscriptions.opml', 'text/x-opml', opml);
+    showStatus('Подписки (' + sources.length + ') экспортированы в OPML', 'info');
+    return;
+  }
+  const blob = new Blob([opml], { type: 'text/x-opml;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'rss-subscriptions.opml';

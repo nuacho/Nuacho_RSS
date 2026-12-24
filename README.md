@@ -117,19 +117,28 @@ node server/server.js   # http://localhost:3001
 
 ## 📱 Android-версия (APK)
 
-Тот же ридер есть в виде APK — обёртка **WebView** над этим же интерфейсом
-(пакет `ru.nuacho.rss`, минимум Android 8.0 / API 26):
+APK — **клиент сервера** [rss.nuacho.top](https://rss.nuacho.top): обёртка **WebView**
+над серверным фронтендом (пакет `ru.nuacho.rss`, минимум Android 8.0 / API 26).
+Вход по-прежнему через аккаунт сервера — источники, папки и история прочтения
+хранятся на сервере, под каждым аккаунтом свои данные:
 
-- весь фронтенд зашит внутрь APK (assets) — **интерфейс работает без сервера**;
-- потоки грузятся через нативный прокси: обход CORS, редиректы, декодировка win-1251;
+- серверный фронтенд (`server/public`) зашит внутрь APK (assets), а запросы
+  `/api/*` перехватывает `native-shim.js` и отправляет через нативный мост
+  `AndroidBridge.apiRequest` на пул потоков (`HttpURLConnection` к серверу) —
+  работают все методы (GET/POST/PATCH/DELETE), включая массовое обновление
+  источников;
+- сессионная cookie `rss_sess` хранится в `SharedPreferences` — вход переживает
+  перезапуск приложения, при выходе гасится сервером;
+- подписки экспортируются в OPML в «Загрузки» телефона и импортируются из файла
+  (OPML или старый JSON-формат десктопной версии);
 - ссылки на статьи открываются в системном браузере;
-- цвет статус-бара следует теме (светлая / тёмная);
-- подписки экспортируются в «Загрузки» телефона и импортируются из файла — тот же формат `rss-subscriptions.json`, что и на десктопе.
+- цвет статус-бара следует теме (светлая / тёмная).
 
 ### Установка
 
-1. Скачайте `NuachoRSS.apk` из [релизов](https://github.com/nuacho/Nuacho_RSS/releases).
+1. Скачайте `NuachoRSS-v<версия>.apk` из [релизов](https://github.com/nuacho/Nuacho_RSS/releases).
 2. Откройте файл на телефоне и разрешите установку из неизвестных источников, когда предложат.
+3. Войдите аккаунтом сервера (или зарегистрируйте новый — добавятся демо-источники).
 
 ### Сборка APK из исходников
 
@@ -139,7 +148,21 @@ Gradle не нужен — только SDK Android Studio (build-tools + platfo
 pwsh android\build.ps1
 ```
 
-Цепочка: `aapt2` (ресурсы + assets) → `javac` → `d8` (classes.dex) → `zipalign` → `apksigner` (debug-ключ создаётся автоматически). Готовый файл — `android/build/NuachoRSS.apk`.
+Скрипт копирует `server/public` + парсеры + `native-shim.js` в assets (тег shim'а
+инжектируется в index.html перед app.js), затем: `aapt2` (ресурсы + assets) →
+`javac` → `d8` (classes.dex) → `zipalign` → `apksigner` (debug-ключ создаётся
+автоматически). Готовый файл — `android/build/NuachoRSS-v<версия>.apk`.
+
+### Тесты
+
+- `android/test/ServerApiClientTest.java` — контрактный тест нативного
+  HTTP-клиента против боевого сервера на обычной JVM (регистрация, сессия,
+  UTF-8, CRUD источников, выход): `javac -encoding UTF-8 -d android/test/out
+  android/src/ru/nuacho/rss/ServerApiClient.java android/test/ServerApiClientTest.java`
+  затем `java -cp android/test/out ru.nuacho.rss.ServerApiClientTest`;
+- E2E-проверка shim'а в браузере (headless Edge + CDP): фейковый
+  `AndroidBridge` на тестовой странице перехватывает `/api/*` и проверяет
+  полный цикл вход → ридер → экспорт OPML → выход.
 
 ## 🗂 Структура проекта
 
@@ -149,10 +172,12 @@ RSS/
 ├── feedParser.js       # разбор RSS 2.0 / RSS 1.0 / Atom регулярными выражениями, без библиотек
 ├── articleExtractor.js # текст статьи и og:image из HTML (для фидов без описаний и картинок)
 ├── package.json        # зависимостей нет; npm start = node server.js
-├── android/            # Android-версия: WebView-обёртка + сборка APK без Gradle
-│   ├── src/            # MainActivity.java (assets-перехват, прокси, JS-мост)
+├── android/            # Android-версия: клиент сервера + сборка APK без Gradle
+│   ├── src/            # MainActivity.java (WebView + JS-мост), ServerApiClient.java (HTTP к серверу)
+│   ├── test/           # ServerApiClientTest.java — JVM-тест нативного клиента против боевого сервера
 │   ├── res/            # ресурсы и адаптивная иконка
-│   └── build.ps1       # aapt2 -> javac -> d8 -> zipalign -> apksigner
+│   ├── native-shim.js  # перехват fetch('/api/*') -> AndroidBridge (в APK; в браузере — pass-through)
+│   └── build.ps1       # assets (server/public + shim) -> aapt2 -> javac -> d8 -> zipalign -> apksigner
 ├── server/             # серверная версия: аккаунты, SQLite, изоляция данных
 │   ├── server.js       # HTTP-сервер: auth, API, прокси фидов, статика
 │   ├── db.js           # SQLite (node:sqlite): users, sessions, sources

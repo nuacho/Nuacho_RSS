@@ -1,0 +1,90 @@
+/* Мост между fetch фронтенда и нативным HTTP-клиентом APK.
+   Подключается ДО app.js (тег добавляет build.ps1). Внутри APK все запросы
+   /api/* уходят через AndroidBridge.apiRequest на native-поток (HttpURLConnection
+   к https://rss.nuacho.top с сохранённой сессией) и возвращаются как настоящие
+   Response через window.__nativeApiRespond. В обычном браузере моста нет —
+   запросы идут как есть, поэтому shim не мешает веб-версии. */
+(function () {
+  'use strict';
+  if (typeof window === 'undefined' || typeof window.fetch !== 'function') return;
+
+  var origFetch = window.fetch.bind(window);
+  var pending = {};   // id -> {resolve, reject}
+  var nextId = 1;
+
+  /** Вызывается нативным кодом (evaluateJavascript), когда ответ получен или ошибка. */
+  window.__nativeApiRespond = function (id, envelope) {
+    var p = pending[id];
+    if (!p) return; // ответ пришёл после unload/дубля — игнорируем
+    delete pending[id];
+    try {
+      if (envelope && envelope.error) {
+        p.reject(new TypeError('Сеть недоступна: ' + envelope.error));
+        return;
+      }
+      var status = (envelope && typeof envelope.status === 'number') ? envelope.status : 502;
+      if (status < 200 || status >= 600) status = 502; // Response такое не примет
+      var headers = {};
+      if (envelope && envelope.contentType) headers['Content-Type'] = envelope.contentType;
+      var body = null;
+      // у 204/205/304 тела быть не должно (сервер их не шлёт, но на всякий случай)
+      var noBody = (status === 204 || status === 205 || status === 304);
+      if (!noBody && envelope && envelope.bodyB64) {
+        var bin = atob(envelope.bodyB64);
+        var arr = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+        body = arr;
+      }
+      p.resolve(new Response(body, { status: status, headers: headers }));
+    } catch (e) {
+      p.reject(new TypeError('Сбой обработки ответа сервера: ' + e.message));
+    }
+  };
+
+  window.fetch = function (input, init) {
+    // Вне APK (браузер, CDP-тесты) — обычный fetch
+    if (!window.AndroidBridge || typeof window.AndroidBridge.apiRequest !== 'function') {
+      return origFetch(input, init);
+    }
+    var url;
+    try {
+      var href = (typeof input === 'string') ? input : ((input && input.url) || '');
+      url = new URL(href, location.href);
+    } catch (e) {
+      return origFetch(input, init);
+    }
+    // Только свой origin и только /api/* — остальное (картинки, ассеты) как было
+    if (url.origin !== location.origin || url.pathname.indexOf('/api/') !== 0) {
+      return origFetch(input, init);
+    }
+
+    var method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+    var bodyStr = (init && typeof init.body === 'string') ? init.body : '';
+    var id = nextId++;
+    var pathWithQuery = url.pathname + url.search;
+
+    return new Promise(function (resolve, reject) {
+      pending[id] = { resolve: resolve, reject: reject };
+      var bodyB64 = '';
+      if (bodyStr) {
+        try {
+          // base64 от UTF-8 байтов — безопасно для любых символов (кириллица, эмодзи)
+          var bytes = new TextEncoder().encode(bodyStr);
+          var s = '';
+          for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+          bodyB64 = btoa(s);
+        } catch (e) {
+          delete pending[id];
+          reject(new TypeError('Не удалось закодировать тело запроса'));
+          return;
+        }
+      }
+      try {
+        window.AndroidBridge.apiRequest(id, method, pathWithQuery, bodyB64);
+      } catch (e) {
+        delete pending[id];
+        reject(new TypeError('Нативный мост недоступен: ' + e.message));
+      }
+    });
+  };
+})();
