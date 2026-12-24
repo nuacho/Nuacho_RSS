@@ -656,12 +656,17 @@ function formatDate(ts) {
 }
 
 // Очистка HTML потока от опасного контента: выкидываем script/iframe и обработчики.
+// Ссылки поста принудительно открываем в новой вкладке: иначе клик по фото
+// (он обёрнут в <a href="картинка-full-size">) уводит с ридера в той же вкладке,
+// и кнопка «Назад» перезагружает всё приложение.
 function sanitizeHtml(html) {
   return html
     .replace(/<(script|iframe|object|embed|form|link|meta|style)[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
     .replace(/<(script|iframe|object|embed|form|link|meta|style)[^>]*\/?>/gi, '')
     .replace(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/(href|src)\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*'|javascript:[^\s>]+)/gi, '$1="#"');
+    .replace(/(href|src)\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*'|javascript:[^\s>]+)/gi, '$1="#"')
+    .replace(/<a\b[^>]*>/gi, (tag) =>
+      /\btarget\s*=/i.test(tag) ? tag : tag.replace(/^<a\b/i, '<a target="_blank" rel="noopener noreferrer"'));
 }
 
 /* ---------- Продолжение полного текста без повтора анонса ---------- */
