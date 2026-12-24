@@ -1098,17 +1098,17 @@ document.addEventListener('visibilitychange', () => {
 });
 
 /* ---------- Разноцветные снежинки на экране входа ----------
-   Снежинки разных размеров и цветов падают сверху вниз с лёгким
-   покачиванием и переваливанием. Фигура снежинки (flakeShape)
-   описана в index.html; здесь — случайные параметры каждой. */
+   Снежинки разных размеров падают сверху вниз с лёгким покачиванием
+   и переваливанием. Фигура снежинки (flakeShape) описана в index.html,
+   а цвет задаётся классом c0–c7 в style.css: в светлой теме оттенки
+   тёмные и насыщенные, в тёмной — светлые пастельные. Здесь —
+   случайные параметры каждой снежинки. */
 
 function startSnowfall() {
   const layer = document.getElementById('snow');
   if (!layer || layer.childElementCount) return;
 
   const rand = (min, max) => min + Math.random() * (max - min);
-  const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
-  const COLORS = ['#ffffff', '#ffd7e2', '#cfe9ff', '#e4d8ff', '#d5f5e0', '#fff1c4', '#ffd9c7', '#d2f3ff'];
   const COUNT = 42;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -1117,7 +1117,7 @@ function startSnowfall() {
     el.className = 'flake';
     el.style.left = rand(0, 98).toFixed(1) + '%';
     el.style.fontSize = Math.round(rand(10, 30)) + 'px';
-    el.style.color = pick(COLORS);
+    el.classList.add('c' + Math.floor(Math.random() * 8)); // цвет — классами c0–c7 (style.css)
     el.style.opacity = rand(0.55, 0.95).toFixed(2);
     el.innerHTML = '<svg aria-hidden="true"><use href="#flakeShape"/></svg>';
     if (reduced) {
@@ -1137,6 +1137,137 @@ function startSnowfall() {
 }
 
 startSnowfall();
+
+/* ---------- Еловая гирлянда по контуру формы + вплетённая лента ----------
+   Вокруг карточки строится одна непрерывная еловая веточка: стебель-
+   окаймление идёт вдоль всего периметра, иголки — с двух сторон. В эту
+   веточку вплетена красно-белая полосатая лента: иглы делятся на два
+   слоя — один под лентой, другой поверх неё (диагональное чередование),
+   — и получается эффект плетения. Гирлянда строится динамически: размер
+   формы свой у каждого экрана, а при смене вкладки «Вход»/«Регистрация»
+   карточка меняет высоту — поэтому перестройка по ResizeObserver. */
+
+function buildBranchFrame() {
+  const screenEl = document.getElementById('auth-screen');
+  const wrap = document.querySelector('.auth-wrap');
+  const svg = document.getElementById('branchFrame');
+  if (!screenEl || !wrap || !svg || screenEl.hidden) return;
+
+  const wr = wrap.getBoundingClientRect();
+  if (wr.width < 60 || wr.height < 60) return; // форма ещё скрыта или пуста
+
+  // Сколько реально места вокруг карточки (отступы экрана): гирлянда
+  // ужимается на узких экранах, чтобы не обрезаться краями
+  const sr = screenEl.getBoundingClientRect();
+  const avail = Math.min(wr.left - sr.left, sr.right - wr.right,
+                         wr.top - sr.top, sr.bottom - wr.bottom);
+  const s = Math.max(0.45, Math.min(1, (avail - 4) / 28));
+  const PAD = Math.max(5, Math.round(12 * s));   // расстояние карточка → стебель
+  const REACH = Math.max(6, Math.round(14 * s)); // вынос иголок наружу
+  const M = PAD + REACH + 2;                     // поле вокруг карточки в svg
+  const W = Math.round(wr.width + 2 * M);
+  const H = Math.round(wr.height + 2 * M);
+
+  svg.style.left = -M + 'px';
+  svg.style.top = -M + 'px';
+  svg.style.width = W + 'px';  // svg — заменённый элемент: размеры задаём явно
+  svg.style.height = H + 'px';
+  svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+
+  const NS = 'http://www.w3.org/2000/svg';
+  const mk = (tag, attrs) => {
+    const el = document.createElementNS(NS, tag);
+    for (const k in attrs) el.setAttribute(k, attrs[k]);
+    return el;
+  };
+
+  // Контур веточки — скруглённый прямоугольник вокруг карточки
+  // (обход по часовой: сверху слева направо, потом вниз, слева направо…)
+  const x0 = M - PAD, y0 = M - PAD;
+  const x1 = M + wr.width + PAD, y1 = M + wr.height + PAD;
+  const R = 14 + PAD;
+  const contour = 'M' + (x0 + R) + ' ' + y0 +
+    ' H' + (x1 - R) + ' A' + R + ' ' + R + ' 0 0 1 ' + x1 + ' ' + (y0 + R) +
+    ' V' + (y1 - R) + ' A' + R + ' ' + R + ' 0 0 1 ' + (x1 - R) + ' ' + y1 +
+    ' H' + (x0 + R) + ' A' + R + ' ' + R + ' 0 0 1 ' + x0 + ' ' + (y1 - R) +
+    ' V' + (y0 + R) + ' A' + R + ' ' + R + ' 0 0 1 ' + (x0 + R) + ' ' + y0 + ' Z';
+
+  // Временный path — отсчитываем точки и направления вдоль контура
+  const meas = mk('path', { d: contour });
+  svg.appendChild(meas);
+  const total = meas.getTotalLength();
+
+  const under = mk('g', {}); // иглы ПОД лентой
+  const over = mk('g', {});  // иглы ПОВЕРХ ленты
+  const step = Math.max(5.5, 8 * s);
+  const needleLen = REACH * 0.92;
+  const needleW = (1.7 + 0.9 * s).toFixed(1);
+  const A = 50 * Math.PI / 180; // угол иглы к нормали
+  const ca = Math.cos(A), sa = Math.sin(A);
+  let i = 0;
+  for (let dist = 0; dist < total; dist += step, i++) {
+    const p = meas.getPointAtLength(dist);
+    const q = meas.getPointAtLength(Math.min(total, dist + 1));
+    let tx = q.x - p.x, ty = q.y - p.y;
+    const m = Math.hypot(tx, ty) || 1;
+    tx /= m; ty /= m;
+    const nx = ty, ny = -tx; // наружная нормаль (для обхода по часовой)
+    // две иглы наружу под ±50° к нормали, длина с детерминированным разбросом
+    const len = needleLen * (0.82 + 0.36 * (((i * 37) % 10) / 10));
+    const ax = nx * ca - ny * sa, ay = nx * sa + ny * ca; // нормаль, повёрнутая на +A
+    const bx = nx * ca + ny * sa, by = ny * ca - nx * sa; // нормаль, повёрнутая на −A
+    const green = i % 2 ? '#35744c' : '#2f6b46';
+    const n1 = mk('path', {
+      d: 'M' + p.x.toFixed(1) + ' ' + p.y.toFixed(1) +
+         ' L' + (p.x + ax * len).toFixed(1) + ' ' + (p.y + ay * len).toFixed(1),
+      stroke: green, 'stroke-width': needleW, 'stroke-linecap': 'round',
+    });
+    const n2 = mk('path', {
+      d: 'M' + p.x.toFixed(1) + ' ' + p.y.toFixed(1) +
+         ' L' + (p.x + bx * len).toFixed(1) + ' ' + (p.y + by * len).toFixed(1),
+      stroke: green, 'stroke-width': needleW, 'stroke-linecap': 'round',
+    });
+    (i % 2 ? over : under).appendChild(n1);       // диагональное чередование:
+    ((i + 1) % 2 ? over : under).appendChild(n2); // лента «плетётся» между иглами
+    if (i % 12 === 6) { // ягодки вдоль стебля
+      const berry = mk('circle', {
+        cx: (p.x + nx * 1.5).toFixed(1), cy: (p.y + ny * 1.5).toFixed(1),
+        r: (2 + 1.4 * s).toFixed(1), fill: '#d64545',
+      });
+      (i % 24 === 6 ? under : over).appendChild(berry);
+    }
+  }
+
+  // Лента: красная основа + белые «конфетные» штрихи, дрожащий фильтр
+  const ribbon = mk('g', { filter: 'url(#ribbonWobble)' });
+  ribbon.appendChild(mk('path', { d: contour, 'class': 'ribbon' }));
+  ribbon.appendChild(mk('path', { d: contour, 'class': 'ribbon ribbon-stripes' }));
+
+  // Порядок отрисовки: стебель → иглы под лентой → лента → иглы поверх
+  svg.textContent = '';
+  svg.appendChild(mk('path', {
+    d: contour, fill: 'none', stroke: '#2c5e40',
+    'stroke-width': (2.6 + 1.2 * s).toFixed(1), 'stroke-linecap': 'round',
+  }));
+  svg.appendChild(under);
+  svg.appendChild(ribbon);
+  svg.appendChild(over);
+}
+
+// Перестройка гирлянды при изменении размера карточки (окно, переключение
+// вкладок) и когда экран входа становится видимым; через requestAnimationFrame,
+// чтобы не пересобирать 400+ узлов на каждый кадр перетаскивания окна
+let branchFrameQueued = false;
+function queueBranchFrame() {
+  if (branchFrameQueued) return;
+  branchFrameQueued = true;
+  requestAnimationFrame(() => { branchFrameQueued = false; buildBranchFrame(); });
+}
+const branchCard = document.querySelector('.auth-card');
+if (branchCard && typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(queueBranchFrame).observe(branchCard);
+}
+window.addEventListener('resize', queueBranchFrame);
 
 /* ---------- Старт: вход и загрузка состояния ---------- */
 

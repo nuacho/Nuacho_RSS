@@ -654,6 +654,27 @@ footer {
   will-change: transform;
 }
 
+/* Цвет снежинки — классом c0–c7 (выставляет app.js). В светлой теме
+   оттенки тёмные и насыщенные, чтобы снежинки хорошо читались на
+   светлом фоне; в тёмной теме — светлые пастельные. */
+.flake.c0 { color: #1d4ed8; }
+.flake.c1 { color: #b91c1c; }
+.flake.c2 { color: #0f766e; }
+.flake.c3 { color: #7c3aed; }
+.flake.c4 { color: #15803d; }
+.flake.c5 { color: #b45309; }
+.flake.c6 { color: #be185d; }
+.flake.c7 { color: #0e7490; }
+
+:root[data-theme="dark"] .flake.c0 { color: #ffffff; }
+:root[data-theme="dark"] .flake.c1 { color: #ffd7e2; }
+:root[data-theme="dark"] .flake.c2 { color: #cfe9ff; }
+:root[data-theme="dark"] .flake.c3 { color: #e4d8ff; }
+:root[data-theme="dark"] .flake.c4 { color: #d5f5e0; }
+:root[data-theme="dark"] .flake.c5 { color: #fff1c4; }
+:root[data-theme="dark"] .flake.c6 { color: #ffd9c7; }
+:root[data-theme="dark"] .flake.c7 { color: #d2f3ff; }
+
 .flake svg {
   display: block;
   width: 1em;
@@ -671,10 +692,13 @@ footer {
   to { transform: translateX(14px) rotate(45deg); }
 }
 
-/* ---------- Оформление формы: еловые веточки + лента ----------
-   Веточки по четырём углам карточки, красно-белая «конфетная»
-   лента змейкой вокруг формы (дрожащий фильтр делает её живой).
-   Фигуры описаны в index.html, размеры и позиции — здесь. */
+/* ---------- Оформление формы: еловая гирлянда + вплетённая лента ----------
+   Вдоль всего контура карточки идёт одна непрерывная еловая веточка
+   (стебель-окаймление и иголки с двух сторон), а в неё вплетена
+   красно-белая «конфетная» лента: одни иголки рисуются поверх ленты,
+   другие — под ней, получается плетение. Сама гирлянда строится в
+   app.js (buildBranchFrame) и точно повторяет размер формы при любом
+   экране; здесь — её стили и стили ленты. */
 
 .auth-wrap {
   position: relative;
@@ -683,28 +707,13 @@ footer {
   max-width: 380px;
 }
 
-.sprig {
+.branch-frame {
   position: absolute;
-  width: 150px;
-  height: 150px;
+  /* смещение и размеры задаёт app.js: у svg (заменённого элемента)
+     inset с отрицательными значениями не работает — остаются его
+     внутренние 300×150, поэтому ширина/высота ставятся явно */
   pointer-events: none;
-}
-
-/* основание веточки — у внешнего угла, кончик уходит за карточку */
-.sprig-tl { top: -58px; left: -58px; }
-.sprig-tr { top: -58px; right: -58px; transform: scaleX(-1); }
-.sprig-br { right: -58px; bottom: -58px; transform: rotate(180deg); }
-.sprig-bl { left: -58px; bottom: -58px; transform: scaleY(-1); }
-
-.card-decor {
-  position: absolute;
-  /* у svg (заменённого элемента) inset:−64px не сработает — он останется
-     своего внутреннего размера; задаём ширину/высоту явно: карточка + отступ */
-  top: -64px;
-  left: -64px;
-  width: calc(100% + 128px);
-  height: calc(100% + 128px);
-  pointer-events: none;
+  overflow: visible; /* «дрожащий» фильтр ленты может выйти за границы */
 }
 
 .ribbon {
@@ -721,15 +730,6 @@ footer {
 
 /* defs с фигурами: невидимые, нулевого размера */
 .svg-defs { position: absolute; }
-
-@media (max-width: 480px) {
-  .sprig { width: 110px; height: 110px; }
-  .sprig-tl { top: -42px; left: -42px; }
-  .sprig-tr { top: -42px; right: -42px; }
-  .sprig-br { right: -42px; bottom: -42px; }
-  .sprig-bl { left: -42px; bottom: -42px; }
-  .card-decor { top: -48px; left: -48px; width: calc(100% + 96px); height: calc(100% + 96px); }
-}
 
 @media (prefers-reduced-motion: reduce) {
   .flake, .flake svg { animation: none; } /* app.js раскладывает неподвижную картинку */

@@ -23,12 +23,11 @@
   <div id="auth-screen" class="auth-screen" hidden>
     <!-- Разноцветные снежинки: падают сверху вниз; параметры задаёт app.js -->
     <div id="snow" class="snow" aria-hidden="true"></div>
-    <!-- Фигуры для оформления экрана входа: снежинка и еловая веточка
-         (используются через <use>) + «дрожащий» фильтр для ленты -->
+    <!-- Фигуры для экрана входа: снежинка (используется через <use>
+         снежинками в app.js) + «дрожащий» фильтр для ленты -->
     <svg class="svg-defs" width="0" height="0" aria-hidden="true" focusable="false">
       <defs>
         <symbol id="flakeShape" viewBox="-50 -50 100 100"><path d="M-0.0 -46.0 L0.0 46.0 M39.8 -23.0 L-39.8 23.0 M39.8 23.0 L-39.8 -23.0 M0.0 27.0 L-8.0 37.2 M0.0 27.0 L8.0 37.2 M-23.4 13.5 L-36.3 11.7 M-23.4 13.5 L-28.3 25.6 M-23.4 -13.5 L-28.3 -25.6 M-23.4 -13.5 L-36.3 -11.7 M-0.0 -27.0 L8.0 -37.2 M-0.0 -27.0 L-8.0 -37.2 M23.4 -13.5 L36.3 -11.7 M23.4 -13.5 L28.3 -25.6 M23.4 13.5 L28.3 25.6 M23.4 13.5 L36.3 11.7" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round"/></symbol>
-        <g id="firSprig"><path d="M12 12 Q34 40 88 88" fill="none" stroke="#2c5e40" stroke-width="3.4" stroke-linecap="round"/><path d="M15.2 16.0 L10.9 35.5" stroke="#35744c" stroke-width="2.5" stroke-linecap="round"/><path d="M15.2 16.0 L35.2 15.5" stroke="#35744c" stroke-width="2.5" stroke-linecap="round"/><path d="M18.0 19.3 L14.2 38.0" stroke="#35744c" stroke-width="2.5" stroke-linecap="round"/><path d="M18.0 19.3 L37.1 18.5" stroke="#35744c" stroke-width="2.5" stroke-linecap="round"/><path d="M21.0 22.7 L17.6 40.7" stroke="#35744c" stroke-width="2.4" stroke-linecap="round"/><path d="M21.0 22.7 L39.2 21.7" stroke="#35744c" stroke-width="2.4" stroke-linecap="round"/><path d="M24.1 26.3 L21.1 43.5" stroke="#35744c" stroke-width="2.3" stroke-linecap="round"/><path d="M24.1 26.3 L41.5 25.0" stroke="#35744c" stroke-width="2.3" stroke-linecap="round"/><path d="M27.5 29.9 L24.8 46.4" stroke="#35744c" stroke-width="2.3" stroke-linecap="round"/><path d="M27.5 29.9 L44.0 28.5" stroke="#35744c" stroke-width="2.3" stroke-linecap="round"/><path d="M31.0 33.7 L28.6 49.3" stroke="#35744c" stroke-width="2.2" stroke-linecap="round"/><path d="M31.0 33.7 L46.7 32.2" stroke="#35744c" stroke-width="2.2" stroke-linecap="round"/><path d="M34.7 37.6 L32.6 52.5" stroke="#35744c" stroke-width="2.1" stroke-linecap="round"/><path d="M34.7 37.6 L49.6 36.0" stroke="#35744c" stroke-width="2.1" stroke-linecap="round"/><path d="M38.6 41.6 L36.8 55.7" stroke="#35744c" stroke-width="2.1" stroke-linecap="round"/><path d="M38.6 41.6 L52.7 40.0" stroke="#35744c" stroke-width="2.1" stroke-linecap="round"/><path d="M42.8 45.8 L41.2 59.0" stroke="#35744c" stroke-width="2.0" stroke-linecap="round"/><path d="M42.8 45.8 L56.0 44.1" stroke="#35744c" stroke-width="2.0" stroke-linecap="round"/><path d="M47.1 50.0 L45.7 62.5" stroke="#35744c" stroke-width="1.9" stroke-linecap="round"/><path d="M47.1 50.0 L59.5 48.4" stroke="#35744c" stroke-width="1.9" stroke-linecap="round"/><path d="M51.6 54.4 L50.4 66.0" stroke="#35744c" stroke-width="1.9" stroke-linecap="round"/><path d="M51.6 54.4 L63.2 52.8" stroke="#35744c" stroke-width="1.9" stroke-linecap="round"/><path d="M56.3 58.9 L55.2 69.7" stroke="#35744c" stroke-width="1.8" stroke-linecap="round"/><path d="M56.3 58.9 L67.0 57.3" stroke="#35744c" stroke-width="1.8" stroke-linecap="round"/><path d="M61.2 63.5 L60.3 73.5" stroke="#35744c" stroke-width="1.7" stroke-linecap="round"/><path d="M61.2 63.5 L71.1 62.0" stroke="#35744c" stroke-width="1.7" stroke-linecap="round"/><path d="M66.3 68.3 L65.5 77.5" stroke="#35744c" stroke-width="1.7" stroke-linecap="round"/><path d="M66.3 68.3 L75.4 66.8" stroke="#35744c" stroke-width="1.7" stroke-linecap="round"/><path d="M71.5 73.2 L70.9 81.5" stroke="#35744c" stroke-width="1.6" stroke-linecap="round"/><path d="M71.5 73.2 L79.8 71.8" stroke="#35744c" stroke-width="1.6" stroke-linecap="round"/><path d="M77.0 78.1 L76.5 85.7" stroke="#35744c" stroke-width="1.5" stroke-linecap="round"/><path d="M77.0 78.1 L84.5 76.8" stroke="#35744c" stroke-width="1.5" stroke-linecap="round"/><path d="M82.7 83.3 L82.2 90.0" stroke="#35744c" stroke-width="1.5" stroke-linecap="round"/><path d="M82.7 83.3 L89.3 82.1" stroke="#35744c" stroke-width="1.5" stroke-linecap="round"/><circle cx="17" cy="22" r="2.7" fill="#d64545"/><circle cx="24" cy="15" r="2.7" fill="#d64545"/><circle cx="14" cy="30" r="2.7" fill="#d64545"/></g>
         <filter id="ribbonWobble" x="-15%" y="-15%" width="130%" height="130%">
           <feTurbulence type="fractalNoise" baseFrequency="0.012 0.02" numOctaves="2" seed="11" result="noise"/>
           <feDisplacementMap in="SourceGraphic" in2="noise" scale="12"/>
@@ -36,18 +35,12 @@
       </defs>
     </svg>
     <div class="auth-wrap">
-      <!-- Еловые веточки по углам формы -->
-      <svg class="sprig sprig-tl" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><use href="#firSprig"/></svg>
-      <svg class="sprig sprig-tr" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><use href="#firSprig"/></svg>
-      <svg class="sprig sprig-br" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><use href="#firSprig"/></svg>
-      <svg class="sprig sprig-bl" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><use href="#firSprig"/></svg>
-      <!-- Красно-белая лента «змейкой» вокруг формы, поверх веточек -->
-      <svg class="card-decor" aria-hidden="true" focusable="false">
-        <g filter="url(#ribbonWobble)">
-          <rect class="ribbon" x="7%" y="4.5%" width="86%" height="91%" rx="30"/>
-          <rect class="ribbon ribbon-stripes" x="7%" y="4.5%" width="86%" height="91%" rx="30"/>
-        </g>
-      </svg>
+      <!-- Еловая гирлянда по всему контуру формы: стебель-окаймление,
+           иголки с двух сторон и красно-белая лента, вплетённая в ветки
+           (одни иголки поверх ленты, другие — под ней). Строится в app.js
+           (buildBranchFrame): контур точно повторяет форму при любом
+           размере экрана и при переключении вкладок «Вход»/«Регистрация». -->
+      <svg id="branchFrame" class="branch-frame" aria-hidden="true" focusable="false"></svg>
       <div class="auth-card">
         <h1>📰 RSS Reader</h1>
         <p class="auth-sub">Серверная версия: источники и прогресс чтения хранятся на сервере, под каждым аккаунтом — свои данные.</p>
