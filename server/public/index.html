@@ -83,12 +83,12 @@
           <button type="submit" id="add-btn">Добавить</button>
         </form>
 
+        <div class="sidebar-actions">
+          <button type="button" id="import-subs" class="subs-btn" title="Импортировать подписки из OPML или JSON">Импорт</button>
+          <button type="button" id="export-subs" class="subs-btn" title="Экспортировать подписки в OPML">Экспорт</button>
+        </div>
         <div class="sidebar-title">
           <span>Источники</span>
-          <span class="sidebar-actions">
-            <button type="button" id="export-subs" class="icon-btn" title="Экспортировать подписки в OPML">⬇</button>
-            <button type="button" id="import-subs" class="icon-btn" title="Импортировать подписки из OPML или JSON">⬆</button>
-          </span>
         </div>
         <input type="file" id="import-file"
                accept=".opml,.json,application/json,text/x-opml,application/xml,text/xml" hidden>

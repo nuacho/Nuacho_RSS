@@ -151,23 +151,22 @@ h1 {
   margin-bottom: 8px;
 }
 
-/* Кнопки экспорта/импорта подписок рядом с заголовком «Источники» */
-.sidebar-actions { display: flex; gap: 4px; }
+/* Кнопки «Импорт» / «Экспорт» над заголовком «Источники» */
+.sidebar-actions { display: flex; gap: 6px; margin-bottom: 8px; }
 
-.icon-btn {
-  width: 26px;
-  height: 26px;
-  padding: 0;
+.subs-btn {
+  flex: 1;
+  padding: 7px 10px;
   font-size: 13px;
-  line-height: 1;
-  color: var(--muted);
+  font-weight: 600;
+  color: var(--text);
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   cursor: pointer;
 }
 
-.icon-btn:hover { color: var(--text); border-color: var(--accent); }
+.subs-btn:hover { color: var(--accent); border-color: var(--accent); }
 
 .source-list {
   display: flex;
