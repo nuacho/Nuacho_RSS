@@ -508,6 +508,9 @@ importFileInput.addEventListener('change', async () => {
       showStatus('Импортировано источников: ' + added +
         (skipped ? ' · пропущено дубликатов: ' + skipped : '') +
         (failed ? ' · не добавлено: ' + failed : ''), 'info');
+    } else if (failed) {
+      showStatus('Не удалось добавить источники: ' + failed +
+        (skipped ? ' · пропущено дубликатов: ' + skipped : ''), 'error');
     } else {
       showStatus('Новых источников нет — всё уже добавлено (пропущено дубликатов: ' + skipped + ')', 'info');
     }
