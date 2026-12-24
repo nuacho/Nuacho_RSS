@@ -964,7 +964,12 @@ function renderFeed(data) {
 
 /* ---------- Загрузка фида ---------- */
 
+// Счётчик загрузок: если пользователь быстро переключается между источниками,
+// устаревший ответ (пришёл, когда уже открыт другой источник) отбрасываем
+let feedLoadSeq = 0;
+
 async function loadFeed(url) {
+  const mySeq = ++feedLoadSeq;
   hideStatus();
   feedInfo.hidden = true;
   postsEl.textContent = '';
@@ -974,6 +979,7 @@ async function loadFeed(url) {
 
   try {
     const res = await fetchApi('feed', url);
+    if (mySeq !== feedLoadSeq) return; // открыли другой источник — ответ не нужен
     const data = res.data;
     if (!res.ok) {
       showStatus(data.error || ('Ошибка ' + res.status), 'error');
@@ -1005,6 +1011,7 @@ async function loadFeed(url) {
 
     renderFeed(data);
   } catch (err) {
+    if (mySeq !== feedLoadSeq) return; // ошибка устаревшего запроса — не мешаем текущему фиду
     showStatus((NATIVE ? 'Не удалось загрузить поток: ' : 'Не удалось связаться с сервером: ') + err.message, 'error');
   }
 }
@@ -1149,9 +1156,23 @@ async function checkSource(src) {
   } catch { /* ошибка одного источника не мешает остальным */ }
 }
 
+// Сколько источников проверять одновременно. Источников может быть много
+// (700+), и Promise.all сразу по всем забивает все соединения браузера
+// (~6 на origin) и голодает запрос на открытие фида по тапу.
+const REFRESH_CONCURRENCY = 4;
+let refreshRunning = false; // защита от накопления: прошлый цикл ещё идёт — новый пропускаем
+
 async function refreshAllSources() {
+  if (refreshRunning) return; // предыдущий цикл ещё не закончился — не накапливаем
+  refreshRunning = true;
   lastRefreshAt = Date.now();
-  await Promise.all(sources.map(checkSource));
+  try {
+    for (let i = 0; i < sources.length; i += REFRESH_CONCURRENCY) {
+      await Promise.all(sources.slice(i, i + REFRESH_CONCURRENCY).map(checkSource));
+    }
+  } finally {
+    refreshRunning = false;
+  }
   refreshSourcesUI();
   updateNewBanner();
 }

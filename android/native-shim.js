@@ -9,13 +9,21 @@
   if (typeof window === 'undefined' || typeof window.fetch !== 'function') return;
 
   var origFetch = window.fetch.bind(window);
-  var pending = {};   // id -> {resolve, reject}
+  var pending = {};   // id -> {resolve, reject, timer}
   var nextId = 1;
+
+  /* Страховка от бесконечной загрузки: если нативный код по какой-то причине
+     не ответил (ответ потерялся, задача застряла в очереди пула), запрос
+     отклоняется через RESPONSE_TIMEOUT_MS — пользователь увидит ошибку и
+     сможет повторить, а не вечное «Загружаю поток…». Запас выше серверных
+     таймаутов (15 с) и нативных (15 с подключение / 30 с чтение). */
+  var RESPONSE_TIMEOUT_MS = 45 * 1000;
 
   /** Вызывается нативным кодом (evaluateJavascript), когда ответ получен или ошибка. */
   window.__nativeApiRespond = function (id, envelope) {
     var p = pending[id];
     if (!p) return; // ответ пришёл после unload/дубля — игнорируем
+    clearTimeout(p.timer);
     delete pending[id];
     try {
       if (envelope && envelope.error) {
@@ -64,7 +72,13 @@
     var pathWithQuery = url.pathname + url.search;
 
     return new Promise(function (resolve, reject) {
-      pending[id] = { resolve: resolve, reject: reject };
+      // Watchdog: если ответ не пришёл вовремя — отклоняем запрос, чтобы
+      // «Загружаю поток…» не висело вечно (см. RESPONSE_TIMEOUT_MS выше)
+      var timer = setTimeout(function () {
+        delete pending[id];
+        reject(new TypeError('Превышено время ожидания ответа сервера'));
+      }, RESPONSE_TIMEOUT_MS);
+      pending[id] = { resolve: resolve, reject: reject, timer: timer };
       var bodyB64 = '';
       if (bodyStr) {
         try {
@@ -74,6 +88,7 @@
           for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
           bodyB64 = btoa(s);
         } catch (e) {
+          clearTimeout(timer);
           delete pending[id];
           reject(new TypeError('Не удалось закодировать тело запроса'));
           return;
@@ -82,6 +97,7 @@
       try {
         window.AndroidBridge.apiRequest(id, method, pathWithQuery, bodyB64);
       } catch (e) {
+        clearTimeout(timer);
         delete pending[id];
         reject(new TypeError('Нативный мост недоступен: ' + e.message));
       }

@@ -268,12 +268,15 @@ public class MainActivity extends Activity {
                         if (result.contentType != null) env.put("contentType", result.contentType);
                         env.put("bodyB64", Base64.encodeToString(result.body, Base64.NO_WRAP));
                         envelope = env.toString();
-                    } catch (Exception e) {
+                    } catch (Throwable e) {
+                        // Throwable, а не Exception: даже при Error (например,
+                        // OutOfMemoryError) обязаны ответить в JS, иначе запрос
+                        // повиснет навсегда (подстраховка — watchdog в native-shim.js)
                         try {
                             JSONObject env = new JSONObject();
                             env.put("error", String.valueOf(e.getMessage()));
                             envelope = env.toString();
-                        } catch (Exception inner) {
+                        } catch (Throwable inner) {
                             envelope = "{\"error\":\"internal\"}";
                         }
                     }
