@@ -445,6 +445,16 @@ function parseSubscriptions(text) {
   return arr;
 }
 
+/** Ключ для сверки подписок при дедупликации: регистр хоста и хвостовой
+    слэш не важны (https://Site.com/feed/ == https://site.com/feed), путь
+    остаётся чувствительным к регистру. В базе хранится исходный адрес. */
+function dedupeKey(url) {
+  let u = String(url).trim();
+  const m = u.match(/^([a-z][a-z0-9+.-]*:\/\/[^\/?#]+)(.*)$/i);
+  if (m) u = m[1].toLowerCase() + m[2];
+  return u.replace(/\/+$/, '');
+}
+
 exportBtn.addEventListener('click', () => {
   const blob = new Blob([buildOpml(sources)], { type: 'text/x-opml;charset=utf-8' });
   const a = document.createElement('a');
@@ -467,19 +477,26 @@ importFileInput.addEventListener('change', async () => {
   let added = 0;
   let skipped = 0;
   let failed = 0;
+  importBtn.disabled = true; // пока идёт импорт, кнопка «Импорт» неактивна
+  importBtn.classList.add('busy');
   try {
     const list = parseSubscriptions(await file.text());
 
-    const known = new Set(sources.map((s) => s.url));
+    const known = new Set(sources.map((s) => dedupeKey(s.url)));
+    let done = 0;
     for (const s of list) {
+      done++;
+      // живой индикатор хода импорта
+      showStatus('Импорт: ' + done + ' из ' + list.length + '…', 'info');
       if (!s || typeof s.url !== 'string' || !s.url.trim()) { skipped++; continue; }
       const url = s.url.trim();
-      if (known.has(url)) { skipped++; continue; } // дубликат — пропускаем
+      const key = dedupeKey(url);
+      if (known.has(key)) { skipped++; continue; } // дубликат — пропускаем
       const name = typeof s.name === 'string' ? s.name : '';
       try {
         await apiCall('POST', '/api/sources', { url, name });
         sources.push({ url, name });
-        known.add(url);
+        known.add(key);
         added++;
       } catch {
         failed++; // не удалось (например, дубликат на сервере) — пропускаем
@@ -489,13 +506,16 @@ importFileInput.addEventListener('change', async () => {
     if (added) {
       renderSources();
       showStatus('Импортировано источников: ' + added +
-        (skipped ? ' · пропущено (дубликаты/ошибки): ' + skipped : '') +
+        (skipped ? ' · пропущено дубликатов: ' + skipped : '') +
         (failed ? ' · не добавлено: ' + failed : ''), 'info');
     } else {
-      showStatus('Новых источников нет — всё уже добавлено', 'info');
+      showStatus('Новых источников нет — всё уже добавлено (пропущено дубликатов: ' + skipped + ')', 'info');
     }
   } catch (err) {
     showStatus('Не удалось импортировать: ' + err.message, 'error');
+  } finally {
+    importBtn.disabled = false;
+    importBtn.classList.remove('busy');
   }
 });
 

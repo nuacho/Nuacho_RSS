@@ -168,6 +168,24 @@ h1 {
 
 .subs-btn:hover { color: var(--accent); border-color: var(--accent); }
 
+/* Кнопка «Импорт» во время импорта: приглушена, с бегущим индикатором */
+.subs-btn.busy { opacity: 0.7; cursor: progress; }
+
+.subs-btn.busy::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  vertical-align: -1px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: subs-btn-spin 0.8s linear infinite;
+}
+
+@keyframes subs-btn-spin { to { transform: rotate(360deg); } }
+
 .source-list {
   display: flex;
   flex-direction: column;
