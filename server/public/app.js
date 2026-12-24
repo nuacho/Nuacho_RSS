@@ -163,63 +163,149 @@ function showAuth() {
   authEmail.focus();
 }
 
-/* ---------- Отрисовка столбика источников ---------- */
+/* ---------- Отрисовка столбика источников (с папками) ---------- */
+
+// Свёрнутые папки: пути запоминаются в localStorage между визитами
+const COLLAPSED_FOLDERS_KEY = 'rss-reader-collapsed-folders';
+let collapsedFolders = new Set();
+try {
+  const saved = JSON.parse(localStorage.getItem(COLLAPSED_FOLDERS_KEY) || '[]');
+  if (Array.isArray(saved)) collapsedFolders = new Set(saved.filter((p) => typeof p === 'string'));
+} catch { /* запись повреждена — начинаем с раскрытыми папками */ }
+
+function saveCollapsedFolders() {
+  localStorage.setItem(COLLAPSED_FOLDERS_KEY, JSON.stringify([...collapsedFolders]));
+}
 
 function renderSources() {
   sourceListEl.textContent = '';
-  for (const src of sources) {
-    const item = document.createElement('div');
-    item.className = 'source' + (src.url === activeUrl ? ' active' : '');
+  renderFolderLevel(sourceListEl, sources, '');
+}
 
-    // Режим правки: вместо строки — редактор названия и ссылки
-    if (editingUrl === src.url) {
-      item.appendChild(makeSourceEditor(src));
-      sourceListEl.appendChild(item);
-      continue;
-    }
-
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'source-name';
-    btn.textContent = src.name || src.url;
-
-    // Бейдж: если появились непрочитанные посты — жирное имя и счётчик «(N)»
-    const newCount = newCounts[src.url];
-    if (newCount) {
-      btn.classList.add('unread');
-      const cnt = document.createElement('span');
-      cnt.className = 'source-count';
-      cnt.textContent = ' (' + newCount + ')';
-      btn.appendChild(cnt);
-    }
-
-    btn.title = src.url + '\nДвойной клик — изменить название и ссылку';
-    btn.addEventListener('click', () => selectSource(src.url));
-    btn.addEventListener('dblclick', () => startEdit(src.url));
-
-    const rename = document.createElement('button');
-    rename.type = 'button';
-    rename.className = 'source-rename';
-    rename.textContent = '✎';
-    rename.title = 'Изменить название и ссылку источника';
-    rename.addEventListener('click', (e) => {
-      e.stopPropagation();
-      startEdit(src.url);
-    });
-
-    const del = document.createElement('button');
-    del.type = 'button';
-    del.className = 'source-remove';
-    del.textContent = '×';
-    del.title = 'Удалить источник';
-    del.addEventListener('click', (e) => {
-      e.stopPropagation();
-      removeSource(src.url);
-    });
-
-    item.append(btn, rename, del);
-    sourceListEl.appendChild(item);
+/**
+ * Рендерит источники в контейнер: раскладывает по папкам (путь «A/B» =
+ * вложенность), сначала группы папок, затем источники без папки; в каждую
+ * группу уходит рекурсивно. prefix — путь текущей папки со слэшем на конце
+ * ('' — корень столбика).
+ */
+function renderFolderLevel(container, list, prefix) {
+  const groups = new Map(); // ключ папки -> { name, childPrefix }
+  const top = [];
+  for (const src of list) {
+    const folder = String(src.folder || '');
+    const rest = folder.startsWith(prefix) ? folder.slice(prefix.length) : null;
+    if (!rest) { top.push(src); continue; }
+    const slash = rest.indexOf('/');
+    const name = slash === -1 ? rest : rest.slice(0, slash);
+    if (!name) { top.push(src); continue; } // folder === prefix — страховка
+    const key = prefix + name;
+    if (!groups.has(key)) groups.set(key, { name, childPrefix: key + '/' });
   }
+  for (const [key, group] of groups) container.appendChild(makeFolderGroup(key, group, list));
+  for (const src of top) container.appendChild(makeSourceItem(src));
+}
+
+/** Сворачиваемая группа папки: стрелка + имя + счётчик фидов */
+function makeFolderGroup(key, group, list) {
+  const wrap = document.createElement('div');
+  wrap.className = 'folder-group';
+
+  const collapsed = collapsedFolders.has(key);
+  // Все фиды внутри папки (включая вложенные) — для счётчика и метки непрочитанного
+  const inner = list.filter((s) => s.folder === key || s.folder.startsWith(group.childPrefix));
+  let unread = 0;
+  for (const s of inner) unread += newCounts[s.url] || 0;
+
+  const header = document.createElement('button');
+  header.type = 'button';
+  header.className = 'folder-header' + (collapsed && unread ? ' unread' : '');
+  header.title = collapsed ? 'Развернуть папку' : 'Свернуть папку';
+
+  const arrow = document.createElement('span');
+  arrow.className = 'folder-arrow';
+  arrow.textContent = collapsed ? '▸' : '▾';
+
+  const name = document.createElement('span');
+  name.className = 'folder-name';
+  name.textContent = group.name;
+
+  header.append(arrow, name);
+  if (inner.length) {
+    const cnt = document.createElement('span');
+    cnt.className = 'folder-count';
+    cnt.textContent = ' (' + inner.length + ')';
+    header.appendChild(cnt);
+  }
+
+  header.addEventListener('click', () => {
+    if (collapsedFolders.has(key)) collapsedFolders.delete(key);
+    else collapsedFolders.add(key);
+    saveCollapsedFolders();
+    renderSources();
+  });
+
+  wrap.appendChild(header);
+  if (!collapsed) {
+    const children = document.createElement('div');
+    children.className = 'folder-children';
+    renderFolderLevel(children, inner, group.childPrefix);
+    wrap.appendChild(children);
+  }
+  return wrap;
+}
+
+/** Строка источника: имя + бейдж непрочитанного, кнопки правки и удаления */
+function makeSourceItem(src) {
+  const item = document.createElement('div');
+  item.className = 'source' + (src.url === activeUrl ? ' active' : '');
+
+  // Режим правки: вместо строки — редактор названия и ссылки
+  if (editingUrl === src.url) {
+    item.appendChild(makeSourceEditor(src));
+    return item;
+  }
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'source-name';
+  btn.textContent = src.name || src.url;
+
+  // Бейдж: если появились непрочитанные посты — жирное имя и счётчик «(N)»
+  const newCount = newCounts[src.url];
+  if (newCount) {
+    btn.classList.add('unread');
+    const cnt = document.createElement('span');
+    cnt.className = 'source-count';
+    cnt.textContent = ' (' + newCount + ')';
+    btn.appendChild(cnt);
+  }
+
+  btn.title = src.url + '\nДвойной клик — изменить название и ссылку';
+  btn.addEventListener('click', () => selectSource(src.url));
+  btn.addEventListener('dblclick', () => startEdit(src.url));
+
+  const rename = document.createElement('button');
+  rename.type = 'button';
+  rename.className = 'source-rename';
+  rename.textContent = '✎';
+  rename.title = 'Изменить название и ссылку источника';
+  rename.addEventListener('click', (e) => {
+    e.stopPropagation();
+    startEdit(src.url);
+  });
+
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.className = 'source-remove';
+  del.textContent = '×';
+  del.title = 'Удалить источник';
+  del.addEventListener('click', (e) => {
+    e.stopPropagation();
+    removeSource(src.url);
+  });
+
+  item.append(btn, rename, del);
+  return item;
 }
 
 function startEdit(url) {
@@ -397,13 +483,37 @@ function xmlEscape(value) {
   }[ch]));
 }
 
-/** Собирает OPML 2.0 из списка источников [{url, name}] */
+/** Собирает OPML 2.0 из списка источников [{url, name, folder}]:
+    пути папок «Родитель/Вложенная» превращаются во вложенные <outline>,
+    структура подписок восстанавливается при экспорте. */
 function buildOpml(list) {
-  const outlines = list.map((s) => {
-    const title = s.name || s.url; // без названия показываем ссылку
-    return '    <outline text="' + xmlEscape(title) + '" type="rss"' +
-      ' xmlUrl="' + xmlEscape(s.url) + '"/>';
-  }).join('\n');
+  // Дерево папок: Map имя -> узел; узел — { children: Map, feeds: [] }
+  const root = { children: new Map(), feeds: [] };
+  for (const s of list) {
+    let node = root;
+    for (const part of String(s.folder || '').split('/')) {
+      if (!part) continue;
+      if (!node.children.has(part)) node.children.set(part, { children: new Map(), feeds: [] });
+      node = node.children.get(part);
+    }
+    node.feeds.push(s);
+  }
+  const renderNode = (node, depth) => {
+    const pad = '  '.repeat(depth);
+    const lines = [];
+    for (const [title, child] of node.children) {
+      lines.push(pad + '<outline text="' + xmlEscape(title) + '">');
+      lines.push(...renderNode(child, depth + 1));
+      lines.push(pad + '</outline>');
+    }
+    for (const s of node.feeds) {
+      const title = s.name || s.url; // без названия показываем ссылку
+      lines.push(pad + '<outline text="' + xmlEscape(title) + '" type="rss"' +
+        ' xmlUrl="' + xmlEscape(s.url) + '"/>');
+    }
+    return lines;
+  };
+  const outlines = renderNode(root, 2).join('\n');
   return '<?xml version="1.0" encoding="UTF-8"?>\n' +
     '<opml version="2.0">\n' +
     '  <head>\n' +
@@ -414,29 +524,32 @@ function buildOpml(list) {
     '</opml>\n';
 }
 
-/** Разбирает OPML: все outline с xmlUrl, включая лежащие в папках */
+/** Разбирает OPML: все outline с xmlUrl, с путём папки по вложенности
+    («Родитель/Вложенная»). Папки без названия в путь не попадают. */
 function parseOpml(text) {
   const doc = new DOMParser().parseFromString(text, 'text/xml');
   if (doc.querySelector('parsererror')) throw new Error('это не корректный OPML-файл');
   const body = doc.getElementsByTagName('body')[0];
   if (!body) throw new Error('в файле нет списка подписок (нет <body>)');
   const out = [];
-  const walk = (node) => {
+  const walk = (node, folder) => {
     for (const el of node.children) {
       if (el.tagName.toLowerCase() !== 'outline') continue;
       const url = el.getAttribute('xmlUrl') || el.getAttribute('xmlurl');
+      const title = (el.getAttribute('text') || el.getAttribute('title') || '').trim();
       if (url) {
-        const name = el.getAttribute('text') || el.getAttribute('title') || '';
-        out.push({ url: url.trim(), name: name.trim() });
+        out.push({ url: url.trim(), name: title, folder });
       }
-      walk(el); // вложенные папки
+      // Вложенная структура: у папки добавляем её имя к пути, фиды идут как есть
+      const next = !url && title ? (folder ? folder + '/' + title : title) : folder;
+      walk(el, next);
     }
   };
-  walk(body);
+  walk(body, '');
   return out;
 }
 
-/** Разбирает файл подписок (OPML или JSON) в список [{url, name}] */
+/** Разбирает файл подписок (OPML или JSON) в список [{url, name, folder?}] */
 function parseSubscriptions(text) {
   if (text.trimStart().startsWith('<')) return parseOpml(text);
   const data = JSON.parse(text); // невалидный JSON — исключение пойдёт выше
@@ -493,9 +606,10 @@ importFileInput.addEventListener('change', async () => {
       const key = dedupeKey(url);
       if (known.has(key)) { skipped++; continue; } // дубликат — пропускаем
       const name = typeof s.name === 'string' ? s.name : '';
+      const folder = typeof s.folder === 'string' ? s.folder.trim() : '';
       try {
-        await apiCall('POST', '/api/sources', { url, name });
-        sources.push({ url, name });
+        await apiCall('POST', '/api/sources', { url, name, folder });
+        sources.push({ url, name, folder });
         known.add(key);
         added++;
       } catch {

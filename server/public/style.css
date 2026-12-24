@@ -192,6 +192,54 @@ h1 {
   gap: 2px;
 }
 
+/* ---------- Папки в столбике источников ---------- */
+
+.folder-group { display: flex; flex-direction: column; gap: 2px; }
+
+.folder-header {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 6px 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.folder-header:hover { background: var(--accent-soft); color: var(--text); }
+
+/* Свёрнутая папка с непрочитанным — выделена, как непрочитанные источники */
+.folder-header.unread { color: var(--text); }
+.folder-header.unread .folder-name { font-weight: 700; }
+.folder-header.unread .folder-arrow { color: var(--accent); }
+
+.folder-arrow { flex: 0 0 auto; width: 13px; font-size: 11px; line-height: 1; }
+
+.folder-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.folder-count { flex: 0 0 auto; font-weight: 400; font-size: 12px; color: var(--muted); }
+
+.folder-children {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-left: 12px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
+}
+
 .source {
   display: flex;
   align-items: center;

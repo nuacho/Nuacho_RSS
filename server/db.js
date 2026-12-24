@@ -43,11 +43,17 @@ db.exec(`
     user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     url      TEXT NOT NULL,
     name     TEXT NOT NULL DEFAULT '',
+    folder   TEXT NOT NULL DEFAULT '',
     pos      INTEGER NOT NULL DEFAULT 0,
     seen     TEXT,
     UNIQUE(user_id, url)
   );
 `);
+
+// Миграция для старых баз: добавляем колонку папки, если её ещё нет
+if (!db.prepare('PRAGMA table_info(sources)').all().some((c) => c.name === 'folder')) {
+  db.exec("ALTER TABLE sources ADD COLUMN folder TEXT NOT NULL DEFAULT ''");
+}
 
 /* ---------- Пароли ---------- */
 
@@ -118,20 +124,20 @@ setInterval(() => {
 
 /* ---------- Источники ---------- */
 
-const qListSources = db.prepare('SELECT url, name, seen FROM sources WHERE user_id = ? ORDER BY pos, id');
+const qListSources = db.prepare('SELECT url, name, folder, seen FROM sources WHERE user_id = ? ORDER BY pos, id');
 const qCountSources = db.prepare('SELECT COUNT(*) AS n FROM sources WHERE user_id = ?');
-const qInsertSource = db.prepare('INSERT INTO sources (user_id, url, name, pos) VALUES (?, ?, ?, ?)');
+const qInsertSource = db.prepare('INSERT INTO sources (user_id, url, name, folder, pos) VALUES (?, ?, ?, ?, ?)');
 const qUpdateSource = db.prepare('UPDATE sources SET url = ?, name = ? WHERE user_id = ? AND url = ?');
 const qDeleteSource = db.prepare('DELETE FROM sources WHERE user_id = ? AND url = ?');
 const qSetSeen = db.prepare('UPDATE sources SET seen = ? WHERE user_id = ? AND url = ?');
 
-/** Источники пользователя: [{url, name}] + карта seen {url: [ссылки постов]} */
+/** Источники пользователя: [{url, name, folder}] + карта seen {url: [ссылки постов]} */
 function getUserState(userId) {
   const rows = qListSources.all(userId);
   const sources = [];
   const seen = {};
   for (const row of rows) {
-    sources.push({ url: row.url, name: row.name || '' });
+    sources.push({ url: row.url, name: row.name || '', folder: row.folder || '' });
     if (row.seen) {
       try {
         const arr = JSON.parse(row.seen);
@@ -147,12 +153,12 @@ function hasSources(userId) {
 }
 
 /** Добавить источник; бросает { duplicate: true }, если ссылка уже есть */
-function addSource(userId, url, name) {
+function addSource(userId, url, name, folder) {
   if (qListSources.all(userId).some((s) => s.url === url)) {
     throw Object.assign(new Error('Источник с такой ссылкой уже есть'), { duplicate: true });
   }
   const pos = qCountSources.get(userId).n;
-  qInsertSource.run(userId, url, name || '', pos);
+  qInsertSource.run(userId, url, name || '', folder || '', pos);
 }
 
 /**

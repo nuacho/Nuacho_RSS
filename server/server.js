@@ -225,7 +225,8 @@ async function handleAddSource(req, res, session) {
     return;
   }
   try {
-    db.addSource(session.user_id, url, String(body.name || '').trim());
+    db.addSource(session.user_id, url, String(body.name || '').trim(),
+      String(body.folder || '').trim());
     sendJson(res, 200, { ok: true });
   } catch (err) {
     if (err.duplicate) sendJson(res, 409, { error: 'Источник с такой ссылкой уже есть' });
