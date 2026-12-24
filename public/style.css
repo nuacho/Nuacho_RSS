@@ -61,17 +61,75 @@ main {
   padding: 20px 24px 40px;
 }
 
+/* Мобильная раскладка: столбик и фиды — две полноэкранные панели впритык.
+   По нажатию на источник (body.feed-open) список уезжает влево, а фиды
+   въезжают справа с анимацией; кнопка «← Источники» и аппаратная «назад»
+   (history.pushState в app.js) возвращают список. */
 @media (max-width: 760px) {
-  .layout { flex-direction: column; }
+  .layout {
+    position: relative;
+    min-height: 0;
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden; /* уехавшие за экран панели не дают горизонтальный скролл */
+  }
   .sidebar {
-    position: static;
-    height: auto;
+    position: absolute;
+    inset: 0;
     flex: none;
     width: 100%;
+    height: 100%;
     border-right: none;
+    border-bottom: none;
+    transition: transform 0.28s ease;
+    will-change: transform;
+  }
+  main {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow-y: auto;
+    transform: translateX(100%); /* фиды спрятаны за правым краем экрана */
+    transition: transform 0.28s ease;
+    will-change: transform;
+  }
+  body.feed-open .sidebar { transform: translateX(-100%); }
+  body.feed-open main { transform: translateX(0); }
+}
+
+/* ---------- Мобильная панель «назад к источникам» ----------
+   На широком экране скрыта; на мобильном — липкая полоска сверху фида */
+.feed-topbar { display: none; }
+
+@media (max-width: 760px) {
+  .feed-topbar {
+    display: block;
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    margin: -20px -24px 16px; /* на всю ширину поверх padding у main */
+    padding: 8px 12px;
+    background: var(--bg);
     border-bottom: 1px solid var(--border);
   }
 }
+
+.feed-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.feed-back:active { background: var(--accent-soft); }
 
 /* ---------- Боковая панель ---------- */
 

@@ -147,6 +147,7 @@ logoutBtn.addEventListener('click', async () => {
 });
 
 function showAuth() {
+  closeFeedView(); // открытый на мобильном фид сбрасываем к списку источников
   appScreen.hidden = true;
   authScreen.hidden = false;
   sources = [];
@@ -281,7 +282,7 @@ function makeSourceItem(src) {
   }
 
   btn.title = src.url + '\nДвойной клик — изменить название и ссылку';
-  btn.addEventListener('click', () => selectSource(src.url));
+  btn.addEventListener('click', () => selectSource(src.url, { slide: true }));
   btn.addEventListener('dblclick', () => startEdit(src.url));
 
   const rename = document.createElement('button');
@@ -419,10 +420,46 @@ function makeSourceEditor(src) {
   return wrap;
 }
 
-function selectSource(url) {
+/* ---------- Мобильный режим: список источников ↔ фиды ----------
+   На узком экране (≤760px) столбик и фиды — две полноэкранные панели:
+   по нажатию на источник список уезжает влево, фиды въезжают справа
+   (класс body.feed-open в CSS). Возврат — кнопка «← Источники» или
+   аппаратная «назад»: при открытии кладём запись в history, popstate
+   её снимает и возвращает список. */
+
+const feedBackBtn = document.getElementById('feed-back');
+const isMobileView = () => matchMedia('(max-width: 760px)').matches;
+
+function openFeedView() {
+  if (!isMobileView()) return; // на широком экране обе колонки и так видны
+  if (!document.body.classList.contains('feed-open')) {
+    document.body.classList.add('feed-open');
+    history.pushState({ feedOpen: true }, ''); // аппаратная «назад» закроет фид
+  }
+  const mainEl = document.querySelector('main');
+  if (mainEl) mainEl.scrollTop = 0; // новый фид — всегда с начала
+}
+
+function closeFeedView() {
+  if (!document.body.classList.contains('feed-open')) return;
+  document.body.classList.remove('feed-open');
+  // Гасим запись истории, добавленную при открытии, иначе следующая
+  // кнопка «назад» просто выйдет из приложения вместо возврата к спискам
+  if (history.state && history.state.feedOpen) history.back();
+}
+
+feedBackBtn.addEventListener('click', closeFeedView);
+
+window.addEventListener('popstate', () => {
+  // Аппаратная кнопка «назад» (история) — закрываем открытый фид
+  document.body.classList.remove('feed-open');
+});
+
+function selectSource(url, opts) {
   activeUrl = url;
   renderSources();
   loadFeed(url);
+  if (opts && opts.slide) openFeedView(); // слайд только по явному действию
 }
 
 async function removeSource(url) {
@@ -438,6 +475,7 @@ async function removeSource(url) {
   delete seen[url];
   if (activeUrl === url) {
     activeUrl = null;
+    closeFeedView(); // удалённый фид был открыт — возвращаемся к списку
     feedInfo.hidden = true;
     postsEl.textContent = '';
     newPostsBanner.hidden = true;
@@ -454,13 +492,13 @@ addForm.addEventListener('submit', async (e) => {
 
   const existing = sources.find((s) => s.url === url);
   if (existing) {
-    selectSource(url); // уже добавлен — просто открываем
+    selectSource(url, { slide: true }); // уже добавлен — просто открываем
     return;
   }
   try {
     await apiCall('POST', '/api/sources', { url, name: '' });
     sources.push({ url, name: '' });
-    selectSource(url);
+    selectSource(url, { slide: true });
   } catch (err) {
     showStatus('Не удалось добавить источник: ' + err.message, 'error');
   }
