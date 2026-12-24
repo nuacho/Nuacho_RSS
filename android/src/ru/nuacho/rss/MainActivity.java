@@ -118,6 +118,9 @@ public class MainActivity extends Activity {
                 return null; // не наш origins (картинки статей) — пусть WebView грузит сам
             }
             String path = uri.getPath() == null ? "/" : uri.getPath();
+            if (path.startsWith("/api/")) {
+                return proxyApiRequest(path, uri.getEncodedQuery());
+            }
             return serveAsset(path);
         }
 
@@ -346,8 +349,36 @@ public class MainActivity extends Activity {
     }
 
     /* ------------------------------------------------------------------ */
-    /* отдача assets                                                      */
+    /* отдача assets и прокси API-ресурсов                               */
     /* ------------------------------------------------------------------ */
+
+    /**
+     * Ресурсы API из assets-origins (сейчас это картинки постов: страница
+     * ставит img src="/api/img?url=...", потому что некоторые CDN блокируют
+     * загрузку картинок по региону). Идём через ServerApiClient с сохранённой
+     * cookie — метод синхронный, но WebView вызывает его не в UI-потоке.
+     */
+    private WebResourceResponse proxyApiRequest(String path, String encodedQuery) {
+        String pathAndQuery = (encodedQuery == null || encodedQuery.isEmpty())
+                ? path : path + "?" + encodedQuery;
+        ServerApiClient.Result result;
+        try {
+            result = apiClient.request("GET", pathAndQuery, null);
+        } catch (IOException e) {
+            return errorResponse(502, "Не удалось загрузить через сервер: " + e.getMessage());
+        }
+        // Сервер мог обновить сессию — сохраняем, как и после bridge-запросов
+        prefs.edit().putString("session_cookie", apiClient.getSessionCookie()).apply();
+        if (result.status >= 400 || result.body == null) {
+            return errorResponse(result.status, "Сервер вернул " + result.status);
+        }
+        String mime = result.contentType == null ? "application/octet-stream" : result.contentType;
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Cache-Control", "no-store");
+        boolean text = mime.startsWith("text/") || mime.contains("json");
+        return new WebResourceResponse(mime, text ? "utf-8" : null, result.status, "OK", headers,
+                new ByteArrayInputStream(result.body));
+    }
 
     private WebResourceResponse serveAsset(String path) {
         if (path == null || path.isEmpty() || "/".equals(path)) path = "/index.html";

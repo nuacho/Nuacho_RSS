@@ -663,18 +663,70 @@ function formatDate(ts) {
   });
 }
 
+/* ---------- Картинки через серверный прокси ---------- */
+
+// Некоторые CDN (Lifehacker, GeekWire) блокируют загрузку картинок по региону:
+// браузер получает 403, хотя сервер их скачивает нормально. Поэтому внешние
+// ссылки картинок ведём через свой прокси /api/img. Свой origins (демо-фиды,
+// assets APK) не трогаем — они грузятся напрямую.
+function proxiedImgUrl(u) {
+  const raw = String(u || '').trim();
+  if (!raw || /^(javascript:|data:|blob:|#)/i.test(raw)) return null;
+  let abs;
+  try { abs = new URL(raw, location.href).href; } catch { return null; }
+  if (!/^https?:/i.test(abs)) return null;
+  try { if (new URL(abs).origin === location.origin) return null; } catch { return null; }
+  return '/api/img?url=' + encodeURIComponent(abs);
+}
+
+// srcset — перечисление пар «URL дескриптор» через запятую; правим каждый URL.
+function proxiedSrcset(value) {
+  return value.split(',').map((part) => {
+    const t = part.trim();
+    if (!t) return part;
+    const sp = t.lastIndexOf(' ');
+    const url = sp > 0 ? t.slice(0, sp) : t;
+    const desc = sp > 0 ? t.slice(sp) : '';
+    const p = proxiedImgUrl(url);
+    return p ? p + desc : part;
+  }).join(', ');
+}
+
+// Заменяет src/srcset у <img> и srcset у <source> на прокси-ссылки
+function rewriteMediaUrls(html) {
+  return html
+    .replace(/<img\b[^>]*>/gi, (tag) =>
+      tag
+        .replace(/\bsrc\s*=\s*"([^"]*)"/gi, (m, u) => {
+          const p = proxiedImgUrl(u);
+          return p ? 'src="' + p + '"' : m;
+        })
+        .replace(/\bsrc\s*=\s*'([^']*)'/gi, (m, u) => {
+          const p = proxiedImgUrl(u);
+          return p ? "src='" + p + "'" : m;
+        })
+        .replace(/\bsrcset\s*=\s*"([^"]*)"/gi, (m, v) => 'srcset="' + proxiedSrcset(v) + '"')
+        .replace(/\bsrcset\s*=\s*'([^']*)'/gi, (m, v) => "srcset='" + proxiedSrcset(v) + "'"))
+    .replace(/<source\b[^>]*>/gi, (tag) =>
+      tag
+        .replace(/\bsrcset\s*=\s*"([^"]*)"/gi, (m, v) => 'srcset="' + proxiedSrcset(v) + '"')
+        .replace(/\bsrcset\s*=\s*'([^']*)'/gi, (m, v) => "srcset='" + proxiedSrcset(v) + "'"));
+}
+
 // Очистка HTML потока от опасного контента: выкидываем script/iframe и обработчики.
 // Ссылки поста принудительно открываем в новой вкладке: иначе клик по фото
 // (он обёрнут в <a href="картинка-full-size">) уводит с ридера в той же вкладке,
 // и кнопка «Назад» перезагружает всё приложение.
 function sanitizeHtml(html) {
-  return html
-    .replace(/<(script|iframe|object|embed|form|link|meta|style)[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
-    .replace(/<(script|iframe|object|embed|form|link|meta|style)[^>]*\/?>/gi, '')
-    .replace(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/(href|src)\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*'|javascript:[^\s>]+)/gi, '$1="#"')
-    .replace(/<a\b[^>]*>/gi, (tag) =>
-      /\btarget\s*=/i.test(tag) ? tag : tag.replace(/^<a\b/i, '<a target="_blank" rel="noopener noreferrer"'));
+  return rewriteMediaUrls(
+    html
+      .replace(/<(script|iframe|object|embed|form|link|meta|style)[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+      .replace(/<(script|iframe|object|embed|form|link|meta|style)[^>]*\/?>/gi, '')
+      .replace(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+      .replace(/(href|src)\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*'|javascript:[^\s>]+)/gi, '$1="#"')
+      .replace(/<a\b[^>]*>/gi, (tag) =>
+        /\btarget\s*=/i.test(tag) ? tag : tag.replace(/^<a\b/i, '<a target="_blank" rel="noopener noreferrer"'))
+  );
 }
 
 /* ---------- Продолжение полного текста без повтора анонса ---------- */
@@ -774,7 +826,7 @@ function makePreviewThumb(imageUrl, articleLink) {
     thumb.rel = 'noopener noreferrer';
   }
   const img = document.createElement('img');
-  img.src = imageUrl;
+  img.src = proxiedImgUrl(imageUrl) || imageUrl; // чужой CDN может быть заблокирован — через прокси
   img.alt = '';
   img.loading = 'lazy';
   img.referrerPolicy = 'no-referrer'; // меньше отказов из-за защиты от хотлинков

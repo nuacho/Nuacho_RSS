@@ -6,7 +6,7 @@
 // Запуск: node server/server.js  ->  http://localhost:3001
 //
 // Публичные маршруты:  GET /, статика, POST /api/auth/register, POST /api/auth/login
-// Авторизованные:      GET /api/me, /api/state, /api/feed, /api/article, /api/preview,
+// Авторизованные:      GET /api/me, /api/state, /api/feed, /api/article, /api/preview, /api/img,
 //                      POST /api/sources, /api/seen, POST /api/auth/logout,
 //                      PATCH /api/sources, DELETE /api/sources, DELETE /api/seen
 
@@ -58,6 +58,24 @@ const cache = new Map();
 const articleCache = new Map();
 /** url -> { result, fetchedAt } — кэш превью-картинок */
 const previewCache = new Map();
+/** url -> { buf, contentType, fetchedAt } — кэш картинок, отданных через /api/img */
+const imgCache = new Map();
+let imgCacheBytes = 0;
+
+const IMG_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // картинки не меняются — кэшируем на сутки
+const IMG_CACHE_MAX_BYTES = 64 * 1024 * 1024; // суммарный лимит кэша, старые записи вытесняются
+const IMG_MAX_BYTES = 8 * 1024 * 1024;        // одна картинка не больше 8 МБ
+const IMG_FETCH_TIMEOUT_MS = 15 * 1000;
+
+function imgCacheSet(key, entry) {
+  imgCache.set(key, entry);
+  imgCacheBytes += entry.buf.length;
+  while (imgCacheBytes > IMG_CACHE_MAX_BYTES && imgCache.size > 0) {
+    const oldest = imgCache.keys().next().value;
+    imgCacheBytes -= imgCache.get(oldest).buf.length;
+    imgCache.delete(oldest);
+  }
+}
 
 // Простейший антибот-лимитер для попыток входа/регистрации: не больше 10
 // попыток за 10 минут с одного IP (в памяти; для одного сервера достаточно)
@@ -487,6 +505,87 @@ async function handlePreviewApi(req, res, url) {
   sendJson(res, 200, result);
 }
 
+/**
+ * Прокси картинок статей: некоторые CDN (Lifehacker, GeekWire) блокируют
+ * загрузку картинок по региону/IP — сервер сам скачивает картинку и отдаёт
+ * её байты, браузер видит только свой сервер. Маршрут под сессией (см. роутер).
+ */
+async function handleImgApi(req, res, url) {
+  const raw = (url.searchParams.get('url') || '').trim();
+  if (!raw) {
+    sendJson(res, 400, { error: 'Укажите ссылку на картинку: /api/img?url=https://example.com/pic.jpg' });
+    return;
+  }
+
+  let target;
+  try {
+    target = new URL(raw);
+  } catch {
+    sendJson(res, 400, { error: 'Некорректная ссылка: ' + raw });
+    return;
+  }
+  if (!/^https?:$/.test(target.protocol)) {
+    sendJson(res, 400, { error: 'Поддерживаются только http/https-ссылки' });
+    return;
+  }
+
+  const hit = imgCache.get(target.href);
+  if (hit && Date.now() - hit.fetchedAt < IMG_CACHE_TTL_MS) {
+    sendImage(res, hit.contentType, hit.buf, req.method);
+    return;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), IMG_FETCH_TIMEOUT_MS);
+  let resp;
+  try {
+    resp = await fetch(target, {
+      signal: controller.signal,
+      redirect: 'follow',
+      headers: {
+        'User-Agent': USER_AGENT,
+        Accept: 'image/avif,image/webp,image/apng,image/*;q=0.8,*/*;q=0.7',
+      },
+    });
+  } catch (err) {
+    sendJson(res, 502, {
+      error: err.name === 'AbortError'
+        ? 'Картинка не ответила за ' + IMG_FETCH_TIMEOUT_MS / 1000 + ' секунд'
+        : 'Не удалось загрузить картинку: ' + err.message,
+    });
+    return;
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (!resp.ok) {
+    sendJson(res, 502, { error: 'Сервер картинки ответил ошибкой: ' + resp.status + ' ' + (resp.statusText || '') });
+    return;
+  }
+  const contentType = (resp.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  if (!contentType.startsWith('image/')) {
+    sendJson(res, 415, { error: 'Ссылка ведёт не на картинку: ' + (contentType || 'content-type неизвестен') });
+    return;
+  }
+  const buf = Buffer.from(await resp.arrayBuffer());
+  if (buf.length > IMG_MAX_BYTES) {
+    sendJson(res, 413, { error: 'Картинка слишком большая (больше ' + IMG_MAX_BYTES / 1024 / 1024 + ' МБ)' });
+    return;
+  }
+  imgCacheSet(target.href, { buf, contentType, fetchedAt: Date.now() });
+  sendImage(res, contentType, buf, req.method);
+}
+
+function sendImage(res, contentType, buf, method) {
+  res.writeHead(200, {
+    'Content-Type': contentType || 'application/octet-stream',
+    'Content-Length': buf.length,
+    // Картинки публичные и неизменные — можно кэшировать и у Cloudflare тоже
+    'Cache-Control': 'public, max-age=86400',
+  });
+  res.end(method === 'HEAD' ? undefined : buf);
+}
+
 /* ---------- Статика ---------- */
 
 async function serveStatic(req, res, pathname) {
@@ -556,6 +655,7 @@ const server = http.createServer(async (req, res) => {
       if (route === '/api/feed' && method === 'GET') return await handleFeedApi(req, res, url);
       if (route === '/api/article' && method === 'GET') return await handleArticleApi(req, res, url);
       if (route === '/api/preview' && method === 'GET') return await handlePreviewApi(req, res, url);
+      if (route === '/api/img' && method === 'GET') return await handleImgApi(req, res, url);
       sendJson(res, 404, { error: 'Неизвестный маршрут: ' + method + ' ' + route });
       return;
     }
