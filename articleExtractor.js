@@ -7,7 +7,7 @@
 const parserApi = (typeof module !== 'undefined' && module.exports) ? require('./feedParser') : window.RSSParser;
 // var, а не const: в браузере эти имена уже заняты глобальными функциями из
 // feedParser.js, и лексическое объявление упало бы с SyntaxError «уже объявлен»
-var { stripHtml, decodeEntities, makeExcerpt } = parserApi;
+var { stripHtml, decodeEntities, makeExcerpt, stripPromo } = parserApi;
 
 // Где искать тело статьи: id/itemprop/class типовых CMS и наконец <article>
 const CONTAINER_PATTERNS = [
@@ -154,7 +154,9 @@ function extractArticle(html, baseUrl) {
   }
 
   const desc = metaDescription(html);
-  if (desc) return { content: null, excerpt: desc, image };
+  // Из описания страницы выкидываем рекламные вставки (utm-промо, ERID,
+  // «Реклама. Рекламодатель …») — иначе они попадают в превью поста целиком
+  if (desc) return { content: null, excerpt: stripPromo(desc) || null, image };
 
   return { content: null, excerpt: null, image };
 }

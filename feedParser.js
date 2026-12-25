@@ -101,7 +101,10 @@ function extractAuthor(block) {
 }
 
 function extractContent(block) {
-  for (const tag of ['content:encoded', 'content', 'description', 'summary']) {
+  // media:description — описания видео (YouTube-фиды отдают только его);
+  // без него такие посты приходят пустыми и UI подставляет metaDescription
+  // со страницы вместе с рекламными вставками канала.
+  for (const tag of ['content:encoded', 'content', 'media:description', 'description', 'summary']) {
     const v = tagText(block, tag);
     if (v && v.trim()) return v.trim();
   }
@@ -221,6 +224,46 @@ function makeExcerpt(text, max = 400) {
   return text.slice(0, max).replace(/\s+\S*$/, '') + '…';
 }
 
+/* ---------- Отсечение рекламных вставок ---------- */
+
+// Признаки рекламного сегмента: UTM-ссылка, ERID-метка рекламодателя
+// (требуется законом о рекламе) или явные маркеры «Реклама. Рекламодатель …
+// ИНН …» / «на правах рекламы». Так помечены интеграции YouTube-каналов
+// (например, autospot.ru в «АвтоТРЕНДАХ»): промо-абзац с utm-параметрами,
+// текст поста и блок «Реклама. Рекламодатель … ERID: …» разделены пустыми
+// строками, и выкидываем мы ровно промо- и маркировочный абзацы.
+const PROMO_MARKERS = [
+  /utm_(?:source|medium|campaign|term|content)\s*=/i,
+  /\bERID\s*[:=]/i,
+  /рекламодател/i,
+  /правах\s+реклам/i,
+  /ИНН\s*\d{6,12}/,
+];
+
+// Границы сегментов: закрытие блочных тегов, <br> и пустые строки (текст
+// без HTML, например media:description, разделён переводами строк).
+// Захватывающие скобки обязательны: split с такой группой кладёт сами
+// разделители в результат, и цикл ниже склеивает сегменты обратно без разрывов.
+const SEGMENT_SPLIT_RE = /(<\/(?:p|div|li|tr|h[1-6]|blockquote|table)>|<br\s*\/?>|\n\s*\n)/i;
+
+/** Убирает из контента рекламные сегменты (см. PROMO_MARKERS).
+ *  Разделители сохраняются, поэтому HTML-структура остальных абзацев не рвётся. */
+function stripPromo(html) {
+  if (!html || !html.trim()) return html;
+  // Быстрый путь: не отрезаем, если рекламных признаков нет вовсе
+  if (!PROMO_MARKERS.some((re) => re.test(html))) return html;
+  const parts = html.split(SEGMENT_SPLIT_RE);
+  // split с одной группой чередует: [сегмент, разделитель, сегмент, …]
+  let out = '';
+  for (let i = 0; i < parts.length; i += 2) {
+    const seg = parts[i];
+    if (PROMO_MARKERS.some((re) => re.test(seg))) continue; // рекламный сегмент — выбрасываем
+    out += seg;
+    if (i + 1 < parts.length) out += parts[i + 1]; // разделитель жив, пока жив хотя бы один сегмент
+  }
+  return out.trim();
+}
+
 function parseFeed(xml, baseUrl) {
   if (typeof xml !== 'string' || !xml.trim()) throw new Error('пустой ответ');
 
@@ -241,7 +284,7 @@ function parseFeed(xml, baseUrl) {
     let link = extractLink(block, baseUrl);
     if (!link && !ch) link = tagText(block, 'id'); // Atom: <id> как запасной вариант
     if (link) link = resolveUrl(link, baseUrl);
-    const content = extractContent(block);
+    const content = stripPromo(extractContent(block));
     const { date, ts } = extractDate(block);
     return {
       title: title || (link ? link : '(без названия #' + (i + 1) + ')'),
@@ -278,6 +321,6 @@ function parseFeed(xml, baseUrl) {
 }
 
 // Экспорт: Node (server.js) и браузер (Android APK — файл подключён через <script>)
-const PARSER_API = { parseFeed, decodeEntities, stripHtml, makeExcerpt, videoCover, youtubeIdFromUrl };
+const PARSER_API = { parseFeed, decodeEntities, stripHtml, makeExcerpt, stripPromo, videoCover, youtubeIdFromUrl };
 if (typeof module !== 'undefined' && module.exports) module.exports = PARSER_API;
 if (typeof window !== 'undefined') window.RSSParser = PARSER_API;

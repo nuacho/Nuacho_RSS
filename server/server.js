@@ -15,6 +15,7 @@ const fsp = require('fs/promises');
 const path = require('path');
 const { parseFeed } = require('../feedParser');
 const { extractArticle, extractPreviewImage } = require('../articleExtractor');
+const { isLiveJournalUrl, fetchViaRss2Json } = require('../ljFallback');
 const db = require('./db');
 
 const PORT = Number(process.env.PORT) || 3001;
@@ -360,6 +361,13 @@ async function fetchRemoteFeed(target) {
     }
     return { xml };
   } catch (err) {
+    // LiveJournal блокирует IP серверов (TCP-соединение молча сбрасывается):
+    // перед тем как сдаваться, пробуем запасной путь через rss2json — он
+    // вычитывает LJ сам и отдаёт тот же RSS в JSON
+    if (isLiveJournalUrl(target.href)) {
+      const xml = await fetchViaRss2Json(target.href);
+      if (xml) return { xml };
+    }
     if (err.name === 'AbortError') return { error: 'Поток не ответил за ' + FETCH_TIMEOUT_MS / 1000 + ' секунд' };
     return { error: 'Не удалось загрузить поток: ' + describeFetchError(err) };
   } finally {
