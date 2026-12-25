@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>RSS Reader — серверная версия</title>
+  <title>NUACHO RSS — серверная версия</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📰</text></svg>">
   <script>
     // Ставим тему до отрисовки: сохранённая или системная — чтобы не мигало
@@ -42,7 +42,7 @@
            размере экрана и при переключении вкладок «Вход»/«Регистрация». -->
       <svg id="branchFrame" class="branch-frame" aria-hidden="true" focusable="false"></svg>
       <div class="auth-card">
-        <h1>📰 RSS Reader</h1>
+        <h1>📰 NUACHO RSS</h1>
         <p class="auth-sub">Серверная версия: источники и прогресс чтения хранятся на сервере, под каждым аккаунтом — свои данные.</p>
 
         <div class="auth-tabs">
@@ -68,7 +68,7 @@
     <div class="layout">
       <aside class="sidebar">
         <div class="sidebar-head">
-          <h1>📰 RSS Reader</h1>
+          <h1><a class="home-link" href="/" title="На главную">📰 NUACHO RSS</a></h1>
           <button type="button" id="theme-toggle" class="theme-toggle" title="Сменить тему">🌙</button>
         </div>
 
@@ -119,6 +119,7 @@
 
         <footer>
           Серверная версия RSS reader · Node.js + SQLite · поддержка RSS 2.0 / RSS 1.0 / Atom
+          · <a href="https://github.com/nuacho/Nuacho_RSS/releases/latest" target="_blank" rel="noopener noreferrer">📱 Скачать APK для Android</a>
         </footer>
       </main>
     </div>
