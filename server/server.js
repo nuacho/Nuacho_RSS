@@ -16,6 +16,7 @@ const path = require('path');
 const { parseFeed } = require('../feedParser');
 const { extractArticle, extractPreviewImage } = require('../articleExtractor');
 const { isLiveJournalUrl, fetchViaRss2Json } = require('../ljFallback');
+const { readResponseText } = require('../decodeResponse');
 const db = require('./db');
 
 const PORT = Number(process.env.PORT) || 3001;
@@ -345,7 +346,9 @@ async function fetchRemoteFeed(target) {
     if (!resp.ok) {
       return { error: 'Сервер потока ответил ошибкой: ' + resp.status + ' ' + (resp.statusText || '') };
     }
-    let xml = await resp.text();
+    // Читаем байты и декодируем с учётом кодировки из пролога/Content-Type:
+    // resp.text() всегда декодирует как UTF-8 и ломает фиды в windows-1251
+    let xml = await readResponseText(resp);
     // некоторые CDN (например, DDoS-Guard у lifehacker.ru) отдают для URL фида
     // закешированный пустой ответ: 200 и 0 байт. Пустое тело никогда не валидный
     // фид, поэтому один раз повторяем запрос с cache-buster параметром.
@@ -357,7 +360,7 @@ async function fetchRemoteFeed(target) {
         redirect: 'follow',
         headers,
       });
-      if (retry.ok) xml = await retry.text();
+      if (retry.ok) xml = await readResponseText(retry);
     }
     return { xml };
   } catch (err) {
@@ -456,7 +459,9 @@ async function fetchPageHtml(target) {
     if (!resp.ok) {
       return { error: 'Страница ответила ошибкой: ' + resp.status + ' ' + (resp.statusText || '') };
     }
-    return { html: await resp.text() };
+    // Та же проблема с кодировкой, что и у фидов: страницы в windows-1251
+    // надо декодировать по заявленной кодировке, а не всегда как UTF-8
+    return { html: await readResponseText(resp) };
   } catch (err) {
     if (err.name === 'AbortError') return { error: 'Страница не ответила за ' + FETCH_TIMEOUT_MS / 1000 + ' секунд' };
     return { error: 'Не удалось загрузить страницу: ' + describeFetchError(err) };

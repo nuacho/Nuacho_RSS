@@ -29,7 +29,7 @@ if (Get-Command git -ErrorAction SilentlyContinue) {
 }
 
 # 1. Проверка синтаксиса перед отправкой
-foreach ($f in @('server\server.js', 'server\db.js', 'feedParser.js', 'articleExtractor.js', 'ljFallback.js')) {
+foreach ($f in @('server\server.js', 'server\db.js', 'feedParser.js', 'articleExtractor.js', 'ljFallback.js', 'decodeResponse.js')) {
   & node --check (Join-Path $repo $f)
   if ($LASTEXITCODE -ne 0) { throw "Синтаксическая ошибка в $f — деплой отменён" }
 }
@@ -37,7 +37,7 @@ Write-Host '[1/4] синтаксис: ok'
 
 # 2. Архив кода (локальная БД исключается)
 $tar = Join-Path $env:TEMP ('rss-deploy-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.tar.gz')
-& tar --exclude=server/data -czf $tar -C $repo feedParser.js articleExtractor.js ljFallback.js server
+& tar --exclude=server/data -czf $tar -C $repo feedParser.js articleExtractor.js ljFallback.js decodeResponse.js server
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось создать архив' }
 Write-Host '[2/4] архив: ok'
 
