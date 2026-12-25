@@ -16,7 +16,7 @@ const fsp = require('fs/promises');
 const path = require('path');
 const { parseFeed } = require('./feedParser');
 const { extractArticle, extractPreviewImage } = require('./articleExtractor');
-const { isLiveJournalUrl, fetchViaRss2Json } = require('./ljFallback');
+const { isLiveJournalUrl, fetchViaRss2Json, fetchViaAllOrigins } = require('./ljFallback');
 const { readResponseText } = require('./decodeResponse');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -32,6 +32,10 @@ const MAX_POSTS = 100;                  // максимум постов в от
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
   '(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 SimpleRSSReader/1.0';
+
+// Бесплатный API-ключ rss2json (необязательно, переменная окружения):
+// с ним запасной путь для LJ не упирается в лимит 429 на «новые» фиды
+const RSS2JSON_API_KEY = (process.env.RSS2JSON_API_KEY || '').trim();
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -119,6 +123,15 @@ async function fetchRemoteFeed(target) {
       headers,
     });
     if (!resp.ok) {
+      // Cloudflare от ботов отвечает 403/503 с JS-челленджем вместо фида —
+      // объясняем это человеческим текстом, а не голым статусом
+      if (resp.status === 403 || resp.status === 503) {
+        let body = '';
+        try { body = (await resp.text()).slice(0, 4096); } catch { /* тело не читаем — не страшно */ }
+        if (/challenge-platform|just a moment|cf-browser-verification/i.test(body)) {
+          return { error: 'Источник защищён Cloudflare от ботов — доступ временно заблокирован. Приложение повторит попытку при следующем обновлении.' };
+        }
+      }
       return { error: 'Сервер потока ответил ошибкой: ' + resp.status + ' ' + (resp.statusText || '') };
     }
     // Читаем байты и декодируем с учётом кодировки из пролога/Content-Type:
@@ -139,11 +152,14 @@ async function fetchRemoteFeed(target) {
     }
     return { xml };
   } catch (err) {
-    // LiveJournal блокирует IP серверов: перед тем как сдаваться, пробуем
-    // запасной путь через rss2json (он вычитывает LJ сам и отдаёт тот же RSS)
+    // LiveJournal блокирует IP серверов и домашних провайдеров: перед тем
+    // как сдаваться, пробуем запасные пути — rss2json (вычитывает LJ сам и
+    // отдаёт тот же RSS в JSON) и прокси AllOrigins
     if (isLiveJournalUrl(target.href)) {
-      const xml = await fetchViaRss2Json(target.href);
+      const xml = await fetchViaRss2Json(target.href, RSS2JSON_API_KEY);
       if (xml) return { xml };
+      const xmlAu = await fetchViaAllOrigins(target.href);
+      if (xmlAu) return { xml: xmlAu };
     }
     if (err.name === 'AbortError') return { error: 'Поток не ответил за ' + FETCH_TIMEOUT_MS / 1000 + ' секунд' };
     return { error: 'Не удалось загрузить поток: ' + describeFetchError(err) };

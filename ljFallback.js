@@ -1,17 +1,26 @@
 'use strict';
 
 // Запасной путь для фидов LiveJournal. Rambler/LJ молча сбрасывает TCP-
-// соединения с IP дата-центров (сервер rss.nuacho.top): прямой запрос падает
-// по connect-timeout (~10 c), хотя сам LJ жив и с домашнего IP работает.
-// Единственный стабильно работающий третий путь — публичный rss2json:
-// он вычитывает LJ сам и отдаёт тот же фид в JSON. Здесь мы превращаем
-// его JSON обратно в RSS XML, дальше его разбирает обычный parseFeed.
+// соединения с IP дата-центров (сервер rss.nuacho.top), а недавно начал
+// блокировать и домашних провайдеров: прямой запрос падает по connect-
+// timeout (~10 c), хотя сам LJ жив и читается третьими сторонами.
+//
+// Два запасных пути, по порядку:
+//   1. rss2json — вычитывает LJ сам и отдаёт тот же фид в JSON. Без API-
+//      ключа жёсткий лимит «новых фидов» на IP (429); с ключом работает.
+//      JSON превращаем обратно в RSS XML — дальше обычный parseFeed.
+//   2. AllOrigins — публичный прокси, отдаёт оригинальный XML как есть.
+//      Срабатывает через раз (сам сервис нестабилен), но лучше, чем никак.
 //
 // Используется ТОЛЬКО для livejournal-доменов и ТОЛЬКО когда прямой запрос
 // уже упал — на остальных источниках и на рабочих прямых путях нет задержки.
 
+const { readResponseText } = require('./decodeResponse');
+
 const RSS2JSON_API = 'https://api.rss2json.com/v1/api.json';
 const RSS2JSON_TIMEOUT_MS = 25 * 1000;  // сервис отвечает ~10–12 c, с запасом
+const ALLORIGINS_API = 'https://api.allorigins.win/raw?url=';
+const ALLORIGINS_TIMEOUT_MS = 40 * 1000; // прокси медленный (тянет фид сам), может висеть
 const MAX_ITEMS = 100;                  // как MAX_POSTS на серверах
 
 /** Ссылка на LiveJournal? (livejournal.com / .ru, lj.ru и поддомены) */
@@ -92,15 +101,17 @@ function rss2jsonToXml(data) {
 }
 
 /**
- * Вычитывает фид LJ через rss2json. Возвращает RSS XML или null,
- * если сервис недоступен/ответил ошибкой/отдал не-JSON — тогда вызывающий
- * код покажет исходную ошибку прямого запроса.
+ * Вычитывает фид LJ через rss2json. apiKey — бесплатный ключ с rss2json.com:
+ * без него сервис отдаёт 429 на «новые» фиды с одного IP. Возвращает RSS XML
+ * или null, если сервис недоступен/ответил ошибкой/отдал не-JSON — тогда
+ * вызывающий код пробует следующий запасной путь.
  */
-async function fetchViaRss2Json(feedUrl) {
+async function fetchViaRss2Json(feedUrl, apiKey) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), RSS2JSON_TIMEOUT_MS);
   try {
-    const api = RSS2JSON_API + '?rss_url=' + encodeURIComponent(feedUrl) + '&count=' + MAX_ITEMS;
+    let api = RSS2JSON_API + '?rss_url=' + encodeURIComponent(feedUrl) + '&count=' + MAX_ITEMS;
+    if (apiKey) api += '&api_key=' + encodeURIComponent(apiKey);
     const resp = await fetch(api, {
       signal: controller.signal,
       redirect: 'follow',
@@ -117,4 +128,29 @@ async function fetchViaRss2Json(feedUrl) {
   }
 }
 
-module.exports = { isLiveJournalUrl, rss2jsonToXml, fetchViaRss2Json, toRfc822Utc };
+/**
+ * Вычитывает фид через публичный прокси AllOrigins — возвращает оригинальный
+ * XML источника как есть. Возвращает null, если прокси недоступен, ответил
+ * ошибкой или отдал не-XML (страницу ошибки/челленджа).
+ */
+async function fetchViaAllOrigins(feedUrl) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ALLORIGINS_TIMEOUT_MS);
+  try {
+    const resp = await fetch(ALLORIGINS_API + encodeURIComponent(feedUrl), {
+      signal: controller.signal,
+      redirect: 'follow',
+    });
+    if (!resp.ok) return null;
+    const xml = await readResponseText(resp);
+    // AllOrigins изредка отдаёт HTML-страницу ошибки/челленджа — в фид такое не годится
+    if (!xml || !/<(?:rss|feed|item|entry)[\s>]/i.test(xml)) return null;
+    return xml;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+module.exports = { isLiveJournalUrl, rss2jsonToXml, fetchViaRss2Json, fetchViaAllOrigins, toRfc822Utc };
