@@ -296,14 +296,16 @@ function makeSourceItem(src) {
   icon.addEventListener('error', () => icon.remove(), { once: true });
   btn.insertBefore(icon, btn.firstChild);
 
-  // Бейдж: если появились непрочитанные посты — жирное имя и счётчик «(N)»
+  // Бейдж: если появились непрочитанные посты — жирное имя и счётчик «(N)».
+  // Счётчик стоит ПЕРЕД названием (сразу за иконкой): у длинного названия
+  // ellipsis отсекает хвост, и счётчик в конце строки был бы не виден.
   const newCount = newCounts[src.url];
   if (newCount) {
     btn.classList.add('unread');
     const cnt = document.createElement('span');
     cnt.className = 'source-count';
-    cnt.textContent = ' (' + newCount + ')';
-    btn.appendChild(cnt);
+    cnt.textContent = '(' + newCount + ') ';
+    btn.insertBefore(cnt, icon.nextSibling);
   }
 
   btn.title = src.url + '\nДвойной клик — изменить название и ссылку';
