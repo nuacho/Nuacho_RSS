@@ -417,17 +417,39 @@ public class MainActivity extends Activity {
         return "application/octet-stream";
     }
 
+    /**
+     * Ошибка для WebView-ресурса. Тело — JSON ({"error": "..."}), а не голый
+     * текст: если такой ответ попадёт в fetch(), фронтенд спокойно разберёт его
+     * и покажет причину, а не «Сервер вернул не JSON».
+     */
     private WebResourceResponse errorResponse(int code, String message) {
         Map<String, String> headers = new HashMap<>();
         headers.put("Cache-Control", "no-store");
+        byte[] body;
         try {
-            byte[] body = message.getBytes("UTF-8");
-            return new WebResourceResponse("text/plain", "utf-8", code, "Error", headers,
-                    new ByteArrayInputStream(body));
+            body = ("{\"error\":" + jsonQuote(message) + "}").getBytes("UTF-8");
         } catch (Exception e) {
-            return new WebResourceResponse("text/plain", "utf-8", code, "Error", headers,
-                    new ByteArrayInputStream(new byte[0]));
+            body = new byte[0];
         }
+        return new WebResourceResponse("application/json", "utf-8", code, "Error", headers,
+                new ByteArrayInputStream(body));
+    }
+
+    /** Экранирование строки для встраивания в JSON-тело. */
+    private static String jsonQuote(String s) {
+        if (s == null) return "\"\"";
+        StringBuilder sb = new StringBuilder(s.length() + 2);
+        sb.append('"');
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '"' || c == '\\') sb.append('\\').append(c);
+            else if (c == '\n') sb.append("\\n");
+            else if (c == '\r') sb.append("\\r");
+            else if (c == '\t') sb.append("\\t");
+            else if (c < 0x20) sb.append(String.format("\\u%04x", (int) c));
+            else sb.append(c);
+        }
+        return sb.append('"').toString();
     }
 
     /* ------------------------------------------------------------------ */

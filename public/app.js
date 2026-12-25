@@ -63,6 +63,21 @@ applyTheme(document.documentElement.getAttribute('data-theme') || 'light');
 const NATIVE = typeof window.AndroidBridge !== 'undefined';
 const MAX_POSTS = 100; // как на сервере: показываем не больше этого числа постов
 
+/**
+ * Читаем JSON-ответ сервера. Если пришёл не JSON (например, HTML-страница
+ * ошибки прокси/CDN вместо тела 5xx), показываем HTTP-статус и начало ответа —
+ * по голому «Сервер вернул не JSON» было непонятно, что произошло.
+ */
+async function readJsonSafe(resp) {
+  const text = await resp.text().catch(() => '');
+  try {
+    return JSON.parse(text);
+  } catch {
+    const snippet = text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
+    return { error: 'Не JSON-ответ от сервера (HTTP ' + resp.status + ')' + (snippet ? ': ' + snippet : '') };
+  }
+}
+
 /** Единый вызов API: { ok, status, data } — для сервера и для Android одинаково */
 async function fetchApi(kind, target) {
   if (NATIVE) {
@@ -73,7 +88,7 @@ async function fetchApi(kind, target) {
     }
   }
   const resp = await fetch('/api/' + kind + '?url=' + encodeURIComponent(target));
-  const data = await resp.json().catch(() => ({ error: 'Сервер вернул не JSON' }));
+  const data = await readJsonSafe(resp);
   return { ok: resp.ok, status: resp.status, data };
 }
 

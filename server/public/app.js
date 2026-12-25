@@ -27,6 +27,21 @@ const markAllBtn = document.getElementById('mark-all-read');
 
 const SEEN_LIMIT = 500; // максимум ссылок на источник в «просмотренных»
 
+/**
+ * Читаем JSON-ответ сервера. Если пришёл не JSON (например, HTML-страница
+ * ошибки прокси/CDN вместо тела 5xx), показываем HTTP-статус и начало ответа —
+ * по голому «Сервер вернул не JSON» было непонятно, что произошло.
+ */
+async function readJsonSafe(resp) {
+  const text = await resp.text().catch(() => '');
+  try {
+    return JSON.parse(text);
+  } catch {
+    const snippet = text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
+    return { error: 'Не JSON-ответ от сервера (HTTP ' + resp.status + ')' + (snippet ? ': ' + snippet : '') };
+  }
+}
+
 /** Запрос к API с JSON-телом; при ошибке бросает исключение с текстом от сервера */
 async function apiCall(method, path, body) {
   const resp = await fetch(path, {
@@ -34,7 +49,7 @@ async function apiCall(method, path, body) {
     headers: body ? { 'Content-Type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
-  const data = await resp.json().catch(() => ({ error: 'Сервер вернул не JSON' }));
+  const data = await readJsonSafe(resp);
   if (!resp.ok) {
     throw Object.assign(new Error(data.error || ('Ошибка ' + resp.status)), { status: resp.status });
   }
@@ -44,7 +59,7 @@ async function apiCall(method, path, body) {
 /** Единый вызов прокси (feed/article/preview) — как в десктопной версии */
 async function fetchApi(kind, target) {
   const resp = await fetch('/api/' + kind + '?url=' + encodeURIComponent(target));
-  const data = await resp.json().catch(() => ({ error: 'Сервер вернул не JSON' }));
+  const data = await readJsonSafe(resp);
   return { ok: resp.ok, status: resp.status, data };
 }
 

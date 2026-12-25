@@ -84,6 +84,25 @@ async function readLocalFeed(rawPath) {
   }
 }
 
+/**
+ * Понятная причина сетевой ошибки. Node (undici) прячет настоящую причину
+ * в err.cause, а само сообщение остаётся общим («fetch failed»). Важно и то,
+ * что некоторые сайты блокируют доступ с IP пользователя/сервера: соединение
+ * не устанавливается и падает по connect-timeout (~10 c).
+ */
+function describeFetchError(err) {
+  const cause = err && err.cause;
+  const code = (cause && cause.code) || '';
+  const msg = (cause && cause.message) || '';
+  if (code === 'UND_ERR_CONNECT_TIMEOUT' || code === 'UND_ERR_HEADERS_TIMEOUT' || code === 'ETIMEDOUT') {
+    return 'поток не отвечает — возможно, источник блокирует доступ';
+  }
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return 'адрес потока не найден';
+  if (code === 'ECONNREFUSED') return 'поток отказал в подключении';
+  if (/certificate|ssl|tls/i.test(msg + ' ' + code)) return 'не удалось проверить сертификат потока';
+  return msg || (err && err.message) || 'неизвестная ошибка сети';
+}
+
 async function fetchRemoteFeed(target) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
@@ -117,7 +136,7 @@ async function fetchRemoteFeed(target) {
     return { xml };
   } catch (err) {
     if (err.name === 'AbortError') return { error: 'Поток не ответил за ' + FETCH_TIMEOUT_MS / 1000 + ' секунд' };
-    return { error: 'Не удалось загрузить поток: ' + err.message };
+    return { error: 'Не удалось загрузить поток: ' + describeFetchError(err) };
   } finally {
     clearTimeout(timer);
   }
@@ -160,7 +179,9 @@ async function handleFeedApi(req, res, url) {
     } else {
       const result = await fetchRemoteFeed(target);
       if (result.error) {
-        sendJson(res, 502, { error: result.error });
+        // 422, а не 502: ошибки загрузки отдаём 4xx — тогда их JSON-тела
+        // доходят до клиента как есть (5xx прокси/CDN иногда подменяют)
+        sendJson(res, 422, { error: result.error });
         return;
       }
       xml = result.xml;
@@ -207,7 +228,7 @@ async function fetchPageHtml(target) {
     if (err.name === 'AbortError') {
       return { error: 'Страница не ответила за ' + FETCH_TIMEOUT_MS / 1000 + ' секунд' };
     }
-    return { error: 'Не удалось загрузить страницу: ' + err.message };
+    return { error: 'Не удалось загрузить страницу: ' + describeFetchError(err) };
   } finally {
     clearTimeout(timer);
   }
@@ -245,7 +266,7 @@ async function handleArticleApi(req, res, url) {
 
   const page = await fetchPageHtml(target);
   if (page.error) {
-    sendJson(res, 502, { error: page.error });
+    sendJson(res, 422, { error: page.error }); // 422, а не 502 — см. handleFeedApi
     return;
   }
 
@@ -292,7 +313,7 @@ async function handlePreviewApi(req, res, url) {
 
   const page = await fetchPageHtml(target);
   if (page.error) {
-    sendJson(res, 502, { error: page.error });
+    sendJson(res, 422, { error: page.error }); // 422, а не 502 — см. handleFeedApi
     return;
   }
 
