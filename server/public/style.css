@@ -984,6 +984,11 @@ footer a:hover { text-decoration: underline; }
   color: var(--accent);
 }
 
+/* Атрибут hidden должен перекрывать display: иначе при заданной картинке
+   буква-заглушка всё равно видна (под картинкой) */
+.avatar-img[hidden],
+.avatar-letter[hidden] { display: none; }
+
 /* Значок «изменить»: карандаш в углу аватара; клик проходит по кнопке */
 .avatar-badge {
   position: absolute;
