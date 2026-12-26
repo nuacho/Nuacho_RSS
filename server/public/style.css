@@ -919,3 +919,70 @@ footer a:hover { text-decoration: underline; }
   color: var(--error-text);
   border-color: var(--error-text);
 }
+
+/* ---------- Аватар: кнопка с картинкой + значок «изменить» ---------- */
+
+.user-id {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0; /* чтобы email с ellipsis мог сжиматься */
+}
+
+.avatar-btn {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  cursor: pointer;
+}
+
+.avatar-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.avatar-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.avatar-letter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+/* Значок «изменить»: карандаш в углу аватара; клик проходит по кнопке */
+.avatar-badge {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  border: 2px solid var(--card);
+  pointer-events: none;
+}
+
+.avatar-btn:hover .avatar-badge {
+  filter: brightness(1.12);
+}

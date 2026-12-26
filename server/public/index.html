@@ -73,9 +73,24 @@
         </div>
 
         <div class="user-bar">
-          <span id="user-email" class="user-email" title="Вы вошли как"></span>
+          <span class="user-id">
+            <!-- Аватар: своя картинка (base64 в localStorage, отдельно для каждого
+                 аккаунта); карандаш в углу — кнопка «изменить» -->
+            <button type="button" id="avatar-btn" class="avatar-btn" title="Изменить аватар">
+              <img id="avatar-img" class="avatar-img" alt="" hidden>
+              <span id="avatar-letter" class="avatar-letter" hidden></span>
+              <span class="avatar-badge" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor"
+                     stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/>
+                </svg>
+              </span>
+            </button>
+            <span id="user-email" class="user-email" title="Вы вошли как"></span>
+          </span>
           <button type="button" id="logout-btn" class="logout-btn" title="Выйти из аккаунта">Выйти</button>
         </div>
+        <input type="file" id="avatar-file" accept="image/*" hidden>
 
         <form id="add-form" autocomplete="off">
           <input id="new-url" type="text" inputmode="url" spellcheck="false"

@@ -165,8 +165,10 @@ public class MainActivity extends Activity {
         public boolean onShowFileChooser(WebView view,
                                          android.webkit.ValueCallback<Uri[]> filePathCallback,
                                          FileChooserParams fileChooserParams) {
-            // Импорт подписок: показываем системный выбор файла, содержимое читаем сами
-            // и подкладываем в <input type=file> через DataTransfer (см. feedFileToPage).
+            // Выбор файла (импорт подписок или аватар): показываем системный выбор,
+            // содержимое читаем сами и подкладываем в нужный <input type=file> через
+            // DataTransfer — картинка уйдёт в #avatar-file, OPML/JSON в #import-file
+            // (onShowFileChooser не говорит, какой input кликнули, — см. feedFileToPage).
             Intent intent;
             try {
                 intent = fileChooserParams.createIntent();
@@ -210,9 +212,16 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Кладёт байты файла в #import-file и запускает обработчик импорта на странице. */
+    /**
+     * Кладёт байты выбранного файла на страницу и запускает обработчик:
+     * картинки (JPEG/PNG/GIF/WebP — определяем по первым байтам) уходят
+     * в #avatar-file (смена аватара), OPML/JSON — в #import-file (импорт
+     * подписок). Направление — по содержимому файла: onShowFileChooser
+     * не сообщает, какой именно input на странице кликнули.
+     */
     private void feedFileToPage(byte[] bytes) {
         String b64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
+        String imageMime = sniffImageMime(bytes);
         // OPML начинается с '<', JSON — с '{'/'['; BOM и пробелы пропускаем
         String head = "";
         for (byte b : bytes) {
@@ -222,20 +231,49 @@ public class MainActivity extends Activity {
             break;
         }
         boolean isOpml = "<".equals(head);
-        String name = isOpml ? "rss-subscriptions.opml" : "rss-subscriptions.json";
-        String mime = isOpml ? "text/x-opml" : "application/json";
+        String targetId;
+        String name;
+        String mime;
+        if (imageMime != null) {
+            targetId = "avatar-file";
+            mime = imageMime;
+            name = "avatar" + extForImageMime(imageMime);
+        } else {
+            targetId = "import-file";
+            name = isOpml ? "rss-subscriptions.opml" : "rss-subscriptions.json";
+            mime = isOpml ? "text/x-opml" : "application/json";
+        }
         String js = "(function(){try{" +
                 "var b64='" + b64 + "';" +
                 "var bin=atob(b64);var arr=new Uint8Array(bin.length);" +
                 "for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);" +
                 "var file=new File([arr],'"+ name +"',{type:'"+ mime +"'});" +
                 "var dt=new DataTransfer();dt.items.add(file);" +
-                "var input=document.getElementById('import-file');" +
+                "var input=document.getElementById('" + targetId + "');" +
                 "if(!input)return;" +
                 "input.files=dt.files;" +
                 "input.dispatchEvent(new Event('change',{bubbles:true}));" +
-                "}catch(e){console.error('import inject error',e);}})();";
+                "}catch(e){console.error('file inject error',e);}})();";
         webView.evaluateJavascript(js, null);
+    }
+
+    /** MIME картинки по первым байтам («магическим числам»); null — если файл не картинка. */
+    private static String sniffImageMime(byte[] b) {
+        if (b == null || b.length < 4) return null;
+        if ((b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8) return "image/jpeg";                    // JPEG
+        if ((b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') return "image/png";  // PNG
+        if (b[0] == 'G' && b[1] == 'I' && b[2] == 'F' && b[3] == '8') return "image/gif";            // GIF
+        if (b.length >= 12 && b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F'
+                && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P') return "image/webp";  // WebP
+        return null;
+    }
+
+    /** Расширение файла под MIME картинки — для имени, которое увидит страница. */
+    private static String extForImageMime(String mime) {
+        if ("image/png".equals(mime)) return ".png";
+        if ("image/gif".equals(mime)) return ".gif";
+        if ("image/webp".equals(mime)) return ".webp";
+        return ".jpg";
     }
 
     /* ------------------------------------------------------------------ */

@@ -92,6 +92,104 @@ themeBtn.addEventListener('click', () => {
 
 applyTheme(document.documentElement.getAttribute('data-theme') || 'light');
 
+/* ---------- Аватар: свой значок рядом с email ----------
+   Картинка хранится в localStorage как base64 — сервер не меняем; ключ
+   с email, чтобы у каждого аккаунта был свой аватар. При выборе файла
+   картинка уменьшается до 256 px, иначе base64 мог бы не влезть в квоту. */
+
+const AVATAR_KEY_PREFIX = 'rss-reader-avatar:';
+const AVATAR_MAX_SIDE = 256;                    // сторона уменьшенной картинки, px
+const AVATAR_MAX_FILE_BYTES = 12 * 1024 * 1024; // крупнее — не читаем вовсе
+
+const avatarBtn = document.getElementById('avatar-btn');
+const avatarImg = document.getElementById('avatar-img');
+const avatarLetter = document.getElementById('avatar-letter');
+const avatarFileInput = document.getElementById('avatar-file');
+let avatarEmail = '';
+
+function avatarStorageKey(email) {
+  return AVATAR_KEY_PREFIX + (email || '');
+}
+
+/** Показать аватар текущего аккаунта: картинка или первая буква email */
+function renderAvatar(email) {
+  avatarEmail = String(email || '');
+  let saved = null;
+  try { saved = localStorage.getItem(avatarStorageKey(avatarEmail)); } catch (e) { /* хранилище недоступно */ }
+  if (saved && /^data:image\//.test(saved)) {
+    avatarImg.src = saved;
+    avatarImg.hidden = false;
+    avatarLetter.hidden = true;
+  } else {
+    avatarImg.removeAttribute('src');
+    avatarImg.hidden = true;
+    avatarLetter.hidden = false;
+    avatarLetter.textContent = (avatarEmail.trim().charAt(0) || '?').toUpperCase();
+  }
+  avatarBtn.title = avatarEmail ? 'Аватар: ' + avatarEmail : 'Изменить аватар';
+}
+
+/** Файл-картинка -> data URL (base64), уменьшенный до AVATAR_MAX_SIDE px */
+function fileToAvatarDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('не удалось прочитать файл'));
+    reader.onload = () => {
+      const raw = String(reader.result || '');
+      if (!/^data:image\//.test(raw)) { reject(new Error('нужен файл-картинка')); return; }
+      const img = new Image();
+      img.onerror = () => resolve(raw); // не декодировалось — сохраним как есть
+      img.onload = () => {
+        try {
+          const w = img.naturalWidth || img.width;
+          const h = img.naturalHeight || img.height;
+          if (!w || !h) { resolve(raw); return; }
+          const scale = Math.min(1, AVATAR_MAX_SIDE / Math.max(w, h));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(w * scale));
+          canvas.height = Math.max(1, Math.round(h * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) { resolve(raw); return; }
+          ctx.fillStyle = '#ffffff'; // прозрачные места под JPEG — белые, не чёрные
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', 0.85));
+        } catch (e) { resolve(raw); } // canvas не справился — сохраняем исходник
+      };
+      img.src = raw;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+avatarBtn.addEventListener('click', () => avatarFileInput.click());
+
+avatarFileInput.addEventListener('change', async () => {
+  const file = avatarFileInput.files && avatarFileInput.files[0];
+  avatarFileInput.value = ''; // повторный выбор того же файла снова даст change
+  if (!file) return;
+  if (!/^image\//.test(file.type || '')) {
+    showStatus('Нужен файл картинки (JPEG, PNG, WebP…)', 'error');
+    return;
+  }
+  if (file.size > AVATAR_MAX_FILE_BYTES) {
+    showStatus('Картинка слишком большая — максимум 12 МБ', 'error');
+    return;
+  }
+  try {
+    const dataUrl = await fileToAvatarDataUrl(file);
+    try {
+      localStorage.setItem(avatarStorageKey(avatarEmail), dataUrl);
+    } catch (e) {
+      throw new Error('не хватило места в хранилище');
+    }
+    renderAvatar(avatarEmail);
+    showStatus('Аватар сохранён', 'info');
+  } catch (err) {
+    showStatus('Не удалось сохранить аватар: ' + err.message, 'error');
+  }
+});
+
 /* ---------- Экран входа/регистрации ---------- */
 
 const authScreen = document.getElementById('auth-screen');
@@ -1666,6 +1764,7 @@ async function enterReader(email) {
   appScreen.hidden = false;
   userEmailEl.textContent = email;
   userEmailEl.title = 'Вы вошли как ' + email;
+  renderAvatar(email); // свой аватар у каждого аккаунта (localStorage по email)
 
   // Состояние пользователя: источники + история прочтения
   try {
