@@ -195,6 +195,8 @@ function saveCollapsedFolders() {
 
 function renderSources() {
   sourceListEl.textContent = '';
+  badgeRows.clear();       // реестр бейджей пересобираем при каждой отрисовке
+  badgeFolders.length = 0;
   renderFolderLevel(sourceListEl, sources, '');
 }
 
@@ -260,6 +262,7 @@ function makeFolderGroup(key, group, list) {
     renderSources();
   });
 
+  badgeFolders.push({ key, header, innerUrls: inner.map((s) => s.url) });
   wrap.appendChild(header);
   if (!collapsed) {
     const children = document.createElement('div');
@@ -299,14 +302,13 @@ function makeSourceItem(src) {
   // Бейдж: если появились непрочитанные посты — жирное имя и счётчик «(N)».
   // Счётчик стоит ПЕРЕД названием (сразу за иконкой): у длинного названия
   // ellipsis отсекает хвост, и счётчик в конце строки был бы не виден.
-  const newCount = newCounts[src.url];
-  if (newCount) {
-    btn.classList.add('unread');
-    const cnt = document.createElement('span');
-    cnt.className = 'source-count';
-    cnt.textContent = '(' + newCount + ') ';
-    btn.insertBefore(cnt, icon.nextSibling);
-  }
+  // Span создаём всегда (пустой при нуле): фоновый цикл точечно меняет только
+  // его текст и класс, не перерисовывая строку — прокрутка столбика не сбрасывается.
+  const cnt = document.createElement('span');
+  cnt.className = 'source-count';
+  btn.insertBefore(cnt, icon.nextSibling);
+  badgeRows.set(src.url, { btn, cnt });
+  applySourceBadge(src.url);
 
   btn.title = src.url + '\nДвойной клик — изменить название и ссылку';
   btn.addEventListener('click', () => selectSource(src.url, { slide: true }));
@@ -1288,6 +1290,55 @@ const REFRESH_INTERVAL_MS = 5 * 60 * 1000; // проверяем источни�
 let newCounts = {};    // url -> количество новых постов (для бейджа в столбике)
 let lastRefreshAt = 0;
 
+/* Точечное обновление бейджей без перерисовки всего столбика.
+   Раньше фоновый цикл менял newCounts, но новый счётчик рисовался только
+   когда заканчивалась проверка ВСЕХ источников (а их может быть 700+ — это
+   минуты). Из-за этого бейдж «появлялся» лишь после тапа по источнику: тап
+   вызывает loadFeed, а тот — полную перерисовку. Теперь каждая отрисованная
+   строка и заголовок папки запоминают свои элементы (badgeRows/badgeFolders),
+   и checkSource точечно обновляет счётчики — дёшево и прокрутка не сбрасывается. */
+const badgeRows = new Map();   // url -> { btn, cnt }
+const badgeFolders = [];       // [{ key, header, innerUrls }]
+let badgeSyncTimer = null;
+const BADGE_SYNC_MS = 250;     // во время цикла — не чаще ~4 обновлений в секунду
+
+/** Привести бейдж одного источника в соответствие с newCounts */
+function applySourceBadge(url) {
+  const row = badgeRows.get(url);
+  if (!row) return; // строка не отрисована (в свёрнутой папке или в режиме правки)
+  const n = newCounts[url];
+  if (n) {
+    row.btn.classList.add('unread');
+    row.cnt.textContent = '(' + n + ') ';
+  } else {
+    row.btn.classList.remove('unread');
+    row.cnt.textContent = '';
+  }
+}
+
+/** Привести заголовок папки в соответствие с newCounts (жирнение при свёрнутости) */
+function applyFolderBadge(folder) {
+  let unread = 0;
+  for (const u of folder.innerUrls) unread += newCounts[u] || 0;
+  const collapsed = collapsedFolders.has(folder.key);
+  folder.header.classList.toggle('unread', collapsed && unread > 0);
+}
+
+/** Пройти по всем отрисованным бейджам и обновить их по текущему newCounts */
+function syncBadges() {
+  for (const url of badgeRows.keys()) applySourceBadge(url);
+  for (const folder of badgeFolders) applyFolderBadge(folder);
+}
+
+/** Сократить частые вызовы: не больше одного syncBadges за BADGE_SYNC_MS */
+function scheduleBadgeSync() {
+  if (badgeSyncTimer) return;
+  badgeSyncTimer = setTimeout(() => {
+    badgeSyncTimer = null;
+    syncBadges();
+  }, BADGE_SYNC_MS);
+}
+
 /** Пост ещё не открывали? (голубой фон в правой колонке) */
 function isPostNew(post) {
   if (!post || !post.link) return false;
@@ -1400,6 +1451,7 @@ async function checkSource(src) {
     const n = countNew(src.url, data.posts);
     if (n) newCounts[src.url] = n;
     else delete newCounts[src.url];
+    scheduleBadgeSync(); // точечно показать счётчик, не дожидаясь конца цикла
   } catch { /* ошибка одного источника не мешает остальным */ }
 }
 
@@ -1422,7 +1474,7 @@ async function refreshAllSources() {
   } finally {
     refreshRunning = false;
   }
-  refreshSourcesUI();
+  syncBadges(); // финальная сверка бейджей — без полной перерисовки (не сбрасываем прокрутку)
   updateNewBanner();
 }
 
