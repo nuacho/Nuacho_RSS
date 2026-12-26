@@ -1,7 +1,7 @@
 'use strict';
 
 /* Версия рядом с заголовком «📰 NUACHO RSS» */
-const APP_VERSION = '1.3.13';
+const APP_VERSION = '1.3.14';
 
 document.querySelectorAll('.app-version').forEach(el => { el.textContent = 'v' + APP_VERSION; });
 

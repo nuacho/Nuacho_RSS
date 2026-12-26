@@ -7,7 +7,7 @@
 
 /* Версия рядом с заголовком «📰 NUACHO RSS» (на экране входа и в столбике).
    При сборке APK build.ps1 подставляет сюда versionName из AndroidManifest.xml. */
-const APP_VERSION = '1.3.13';
+const APP_VERSION = '1.3.14';
 
 document.querySelectorAll('.app-version').forEach(el => { el.textContent = 'v' + APP_VERSION; });
 

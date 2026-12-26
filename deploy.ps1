@@ -28,6 +28,19 @@ if (Get-Command git -ErrorAction SilentlyContinue) {
   } catch { }
 }
 
+# 0b. Проверка согласованности версий: манифест (APK) vs APP_VERSION (веб).
+#     При релизе бампятся оба — если разошлись, предупреждаем, чтобы веб
+#     не показывал устаревшую версию рядом с заголовком.
+try {
+  $manifestText = Get-Content (Join-Path $repo 'android\AndroidManifest.xml') -Raw
+  $mVer = [regex]::Match($manifestText, 'android:versionName="([^"]+)"').Groups[1].Value
+  $jsText = [System.IO.File]::ReadAllText((Join-Path $repo 'server\public\app.js'))
+  $jVer = [regex]::Match($jsText, "const APP_VERSION = '([^']+)'").Groups[1].Value
+  if ($mVer -and $jVer -and $mVer -ne $jVer) {
+    Write-Warning "Расхождение версий: манифест=$mVer, APP_VERSION в app.js=$jVer — подними константу в server/public/app.js и public/app.js до $mVer"
+  }
+} catch { }
+
 # 1. Проверка синтаксиса перед отправкой
 foreach ($f in @('server\server.js', 'server\db.js', 'feedParser.js', 'articleExtractor.js', 'ljFallback.js', 'decodeResponse.js')) {
   & node --check (Join-Path $repo $f)
