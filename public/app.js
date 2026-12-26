@@ -1,5 +1,10 @@
 'use strict';
 
+/* Версия рядом с заголовком «📰 NUACHO RSS» */
+const APP_VERSION = '1.3.13';
+
+document.querySelectorAll('.app-version').forEach(el => { el.textContent = 'v' + APP_VERSION; });
+
 const STORE_KEY = 'rss-reader-sources';
 
 // Источники по умолчанию (при первом запуске или сбросе хранилища)

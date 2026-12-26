@@ -52,7 +52,9 @@ body {
   position: sticky;
   top: 0;
   height: 100vh;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden; /* сам столбик не прокручивается: верх закреплён, скроллится только список источников */
 }
 
 main {
@@ -152,6 +154,19 @@ main {
 
 .sidebar-head h1 .home-link:hover { text-decoration: underline; }
 
+/* Бейдж версии приложения справа от заголовка (заполняется из APP_VERSION в app.js) */
+.app-version {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--accent-soft);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 8px;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
 .theme-toggle {
   flex: none;
   width: 36px;
@@ -240,6 +255,9 @@ h1 {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex: 1 1 auto; /* занимает остаток высоты столбика под закреплённым верхом */
+  min-height: 0;  /* позволяет списку сжиматься — тогда появляется его собственный скроллбар */
+  overflow-y: auto;
 }
 
 .source {

@@ -50,6 +50,18 @@ $html = $html.Replace($marker, '<script src="/native-shim.js"></script>' + "`n  
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText($index, $html, $utf8NoBom)
 
+# 1c. Версия в APK берётся из AndroidManifest.xml: подставляем её в APP_VERSION
+#     скопированного app.js, чтобы APK никогда не показывал устаревшую версию
+$manifest = Get-Content (Join-Path $Root 'AndroidManifest.xml') -Raw
+$verM = [regex]::Match($manifest, 'android:versionName="([^"]+)"')
+if (-not $verM.Success) { throw 'versionName не найден в AndroidManifest.xml' }
+$appJs = Join-Path $assets 'app.js'
+$js = [System.IO.File]::ReadAllText($appJs)
+$verJs = [regex]::Match($js, "const APP_VERSION = '[^']+'")
+if (-not $verJs.Success) { throw 'const APP_VERSION не найден в server/public/app.js' }
+$js = $js.Replace($verJs.Value, "const APP_VERSION = '$($verM.Groups[1].Value)'")
+[System.IO.File]::WriteAllText($appJs, $js, $utf8NoBom)
+
 # 2. Ресурсы: compile + link (APK с манифестом, ресурсами и assets)
 $res = Join-Path $Root 'res'
 $compiledRes = Join-Path $Build 'res.zip'
