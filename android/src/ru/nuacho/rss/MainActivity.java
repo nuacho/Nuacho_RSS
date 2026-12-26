@@ -70,6 +70,12 @@ public class MainActivity extends Activity {
     private ServerApiClient apiClient;
     private ExecutorService ioPool;
 
+    // Callback onShowFileChooser: WebView требует, чтобы каждый был разрешён
+    // (даже при отмене) — иначе следующий выбор файла молча «залипает».
+    // Выбор файлов теперь идёт через AndroidBridge.pickFile (см. native-shim.js);
+    // этот путь — запасной, плюс страховка от «залипания».
+    private android.webkit.ValueCallback<Uri[]> pendingFileCallback = null;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -169,17 +175,33 @@ public class MainActivity extends Activity {
             // содержимое читаем сами и подкладываем в нужный <input type=file> через
             // DataTransfer — картинка уйдёт в #avatar-file, OPML/JSON в #import-file
             // (onShowFileChooser не говорит, какой input кликнули, — см. feedFileToPage).
+            //
+            // Callback сохраняем и ОБЯЗАНЫ разрешить на любом пути (onReceiveValue(null)
+            // при отмене и после обработки в onActivityResult): если оставить неразрешённым,
+            // WebView «залипает» — на следующее нажатие onShowFileChooser не вызывается,
+            // и кнопка молча не делает ничего. (Фактически выбор теперь идёт через
+            // AndroidBridge.pickFile — native-shim.js перехватывает клик по скрытому
+            // input, потому что на части версий WebView его .click() по скрытому input
+            // onShowFileChooser не вызывает; этот путь — запасной.)
+            if (pendingFileCallback != null) {
+                try { pendingFileCallback.onReceiveValue(null); } catch (Throwable ignored) { }
+            }
+            pendingFileCallback = filePathCallback;
             Intent intent;
             try {
                 intent = fileChooserParams.createIntent();
                 intent.setType("*/*"); // показываем все файлы; формат всё равно проверит приложение
             } catch (Exception e) {
+                pendingFileCallback = null;
+                try { filePathCallback.onReceiveValue(null); } catch (Throwable ignored) { }
                 return false;
             }
             try {
                 startActivityForResult(intent, REQUEST_OPEN_FILE);
                 return true;
             } catch (ActivityNotFoundException e) {
+                pendingFileCallback = null;
+                try { filePathCallback.onReceiveValue(null); } catch (Throwable ignored) { }
                 Toast.makeText(MainActivity.this, "Нет приложения для выбора файла", Toast.LENGTH_SHORT).show();
                 return false;
             }
@@ -190,6 +212,14 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != REQUEST_OPEN_FILE) return;
+        // Разрешаем callback onShowFileChooser на ЛЮБОМ пути (результат через него не
+        // передаём — файл подкладывается в страницу в feedFileToPage): иначе WebView
+        // «залипает» и на следующий выбор файла его не вызывает
+        final android.webkit.ValueCallback<Uri[]> callback = pendingFileCallback;
+        pendingFileCallback = null;
+        if (callback != null) {
+            try { callback.onReceiveValue(null); } catch (Throwable ignored) { }
+        }
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
 
         Uri uri = data.getData();
@@ -325,6 +355,33 @@ public class MainActivity extends Activity {
                             if (webView != null) webView.evaluateJavascript(js, null);
                         }
                     });
+                }
+            });
+        }
+
+        /**
+         * Открыть системный выбор файла напрямую с нативной стороны — в обход скрытого
+         * <input type=file> на странице. На части версий Android WebView программный
+         * .click() по скрытому (атрибут hidden) input НЕ вызывает onShowFileChooser —
+         * кнопки «аватар»/«Импорт» молча не делают ничего (в десктопном браузере работает).
+         * native-shim.js перехватывает клик по input[type=file] и зовёт сюда; результат
+         * приходит обычным путём onActivityResult -> feedFileToPage (байты файла
+         * подкладываются в нужный input через DataTransfer).
+         * hint: "image" — выбор картинки (аватар), иначе показываем все файлы.
+         */
+        @JavascriptInterface
+        public void pickFile(final String hint) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+                        intent.addCategory(Intent.CATEGORY_OPENABLE);
+                        intent.setType("image".equals(hint) ? "image/*" : "*/*");
+                        startActivityForResult(intent, REQUEST_OPEN_FILE);
+                    } catch (ActivityNotFoundException e) {
+                        toast("Нет приложения для выбора файла");
+                    }
                 }
             });
         }

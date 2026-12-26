@@ -6,7 +6,35 @@
    запросы идут как есть, поэтому shim не мешает веб-версии. */
 (function () {
   'use strict';
-  if (typeof window === 'undefined' || typeof window.fetch !== 'function') return;
+  if (typeof window === 'undefined') return;
+
+  /* --- Выбор файлов ---
+     Внутри APK выбор файла идёт через нативный мост (AndroidBridge.pickFile):
+     на части версий Android WebView программный .click() по скрытому (атрибут
+     hidden) <input type=file> НЕ вызывает onShowFileChooser, и кнопки «аватар»/
+     «Импорт» молча не делают ничего (в браузере всё работает). Перехватываем
+     клик на фазе capture и открываем системный выбор напрямую; выбранный файл
+     подкладывается в тот же скрытый input нативным кодом (feedFileToPage:
+     DataTransfer + событие change), поэтому обработчики app.js не меняются.
+     В обычном браузере моста нет — клик идёт как обычно. */
+  if (typeof document !== 'undefined') {
+    document.addEventListener('click', function (e) {
+      if (!window.AndroidBridge || typeof window.AndroidBridge.pickFile !== 'function') return;
+      var t = e.target;
+      if (!t || t.tagName !== 'INPUT' || String(t.type).toLowerCase() !== 'file') return;
+      var accept = '';
+      try { accept = String(t.getAttribute('accept') || ''); } catch (err) { }
+      try {
+        window.AndroidBridge.pickFile(accept.indexOf('image') !== -1 ? 'image' : 'file');
+        e.preventDefault();    // не давать WebView запускать свой (нерабочий) выбор
+        e.stopPropagation();
+      } catch (err) {
+        /* нативный выбор недоступен — оставляем поведение по умолчанию */
+      }
+    }, true);
+  }
+
+  if (typeof window.fetch !== 'function') return;
 
   var origFetch = window.fetch.bind(window);
   var pending = {};   // id -> {resolve, reject, timer}
