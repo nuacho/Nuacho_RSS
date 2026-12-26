@@ -101,12 +101,13 @@ function rss2jsonToXml(data) {
 }
 
 /**
- * Вычитывает фид LJ через rss2json. apiKey — бесплатный ключ с rss2json.com:
- * без него сервис отдаёт 429 на «новые» фиды с одного IP. Возвращает RSS XML
- * или null, если сервис недоступен/ответил ошибкой/отдал не-JSON — тогда
- * вызывающий код пробует следующий запасной путь.
+ * Одна попытка вычитать фид LJ через rss2json. apiKey необязателен: с
+ * валидным ключом сервис не отдаёт 429 на «новые» фиды с одного IP, но ключ
+ * может протухнуть (rss2json отвечает 401 «api_key is not valid or expired»).
+ * Возвращает RSS XML или null, если сервис недоступен/ответил ошибкой/отдал
+ * не-JSON — тогда вызывающий код пробует следующий запасной путь.
  */
-async function fetchViaRss2Json(feedUrl, apiKey) {
+async function tryRss2Json(feedUrl, apiKey) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), RSS2JSON_TIMEOUT_MS);
   try {
@@ -126,6 +127,21 @@ async function fetchViaRss2Json(feedUrl, apiKey) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Вычитывает фид LJ через rss2json. Сначала с ключом (если задан) — он снимает
+ * лимит 429 на «новые» фиды. Ключ мог протухнуть (rss2json отвечает 401), поэтому
+ * при любой неудаче повторяем запрос БЕЗ ключа: безключевой путь рабочий, так что
+ * протухший ключ больше не роняет ЖЖ. Возвращает RSS XML или null — тогда
+ * вызывающий код пробует следующий запасной путь (AllOrigins).
+ */
+async function fetchViaRss2Json(feedUrl, apiKey) {
+  if (apiKey) {
+    const keyed = await tryRss2Json(feedUrl, apiKey);
+    if (keyed) return keyed;
+  }
+  return tryRss2Json(feedUrl, null);
 }
 
 /**
