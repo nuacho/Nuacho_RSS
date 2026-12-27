@@ -34,11 +34,14 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.zip.GZIPInputStream;
 
 /**
  * Обёртка над WebView для RSS-читалки — клиента сервера rss.nuacho.top.
@@ -360,6 +363,57 @@ public class MainActivity extends Activity {
         }
 
         /**
+         * Загрузка ЖЖ-фида с устройства. LiveJournal блокирует IP дата-центров
+         * (сервер rss.nuacho.top) на уровне TCP, поэтому телефон качает XML сам
+         * (домашний/мобильный IP не в бане) и отправляет его серверу на разбор
+         * (POST /api/feed {url, xmlB64}) — parseFeed и фильтрация рекламы
+         * остаются на сервере. Ответ — как у apiRequest:
+         * window.__nativeApiRespond(id, envelope); страница получает обычный
+         * разобранный JSON. Перенаправляет сюда только native-shim.js (GET
+         * /api/feed?url=<livejournal…>), в браузере моста нет.
+         */
+        @JavascriptInterface
+        public void fetchFeed(final int id, final String feedUrl) {
+            ioPool.execute(new Runnable() {
+                @Override
+                public void run() {
+                    String envelope;
+                    try {
+                        byte[] xml = fetchUrlBytes(feedUrl);
+                        JSONObject body = new JSONObject();
+                        body.put("url", feedUrl);
+                        body.put("xmlB64", Base64.encodeToString(xml, Base64.NO_WRAP));
+                        ServerApiClient.Result result = apiClient.request("POST", "/api/feed", body.toString());
+                        // Сервер мог обновить сессию — сохраняем, как и после apiRequest
+                        prefs.edit().putString("session_cookie", apiClient.getSessionCookie()).apply();
+                        JSONObject env = new JSONObject();
+                        env.put("status", result.status);
+                        if (result.contentType != null) env.put("contentType", result.contentType);
+                        env.put("bodyB64", Base64.encodeToString(result.body, Base64.NO_WRAP));
+                        envelope = env.toString();
+                    } catch (Throwable e) {
+                        // Та же страховка, что и в apiRequest: обязаны ответить
+                        // в JS на любом пути, иначе запрос повиснет навсегда
+                        try {
+                            JSONObject env = new JSONObject();
+                            env.put("error", String.valueOf(e.getMessage()));
+                            envelope = env.toString();
+                        } catch (Throwable inner) {
+                            envelope = "{\"error\":\"internal\"}";
+                        }
+                    }
+                    final String js = "window.__nativeApiRespond(" + id + "," + envelope + ");";
+                    if (webView != null) webView.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (webView != null) webView.evaluateJavascript(js, null);
+                        }
+                    });
+                }
+            });
+        }
+
+        /**
          * Открыть системный выбор файла напрямую с нативной стороны — в обход скрытого
          * <input type=file> на странице. На части версий Android WebView программный
          * .click() по скрытому (атрибут hidden) input НЕ вызывает onShowFileChooser —
@@ -449,6 +503,71 @@ public class MainActivity extends Activity {
     /* ------------------------------------------------------------------ */
     /* отдача assets и прокси API-ресурсов                               */
     /* ------------------------------------------------------------------ */
+
+    /**
+     * Скачивает URL с самого устройства (AndroidBridge.fetchFeed): для ЖЖ-
+     * фидов, которые сервер сам тянуть не может — LJ блокирует IP
+     * дата-центров. Редиректы проходим вручную (как ServerApiClient),
+     * gzip расжимаем, лимит 16 МБ. Бросает IOException — вызывающий код
+     * превращает её в envelope.error для JS.
+     */
+    private byte[] fetchUrlBytes(String target) throws IOException {
+        String current = target;
+        for (int i = 0; i < 5; i++) {
+            URL url = new URL(current);
+            String scheme = url.getProtocol();
+            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+                throw new IOException("Неподдерживаемый протокол: " + scheme);
+            }
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            try {
+                conn.setRequestMethod("GET");
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(30000);
+                conn.setRequestProperty("User-Agent", USER_AGENT);
+                conn.setRequestProperty("Accept", "application/rss+xml, application/xml, text/xml, */*;q=0.8");
+                conn.setRequestProperty("Accept-Encoding", "gzip");
+
+                int code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String location = conn.getHeaderField("Location");
+                    if (location == null || location.trim().isEmpty()) {
+                        throw new IOException("Редирект без Location");
+                    }
+                    current = new URL(url, location.trim()).toString(); // относительные Location разрешаем
+                    continue;
+                }
+                if (code < 200 || code >= 300) {
+                    throw new IOException("Источник ответил " + code);
+                }
+
+                InputStream raw = conn.getInputStream();
+                InputStream in = raw;
+                String encoding = conn.getContentEncoding();
+                if (encoding != null && encoding.toLowerCase().contains("gzip")) {
+                    in = new GZIPInputStream(raw);
+                }
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                byte[] chunk = new byte[8192];
+                int n;
+                long total = 0;
+                try {
+                    while ((n = in.read(chunk)) >= 0) {
+                        total += n;
+                        if (total > 16 * 1024 * 1024) throw new IOException("Файл слишком большой");
+                        buf.write(chunk, 0, n);
+                    }
+                } finally {
+                    in.close();
+                }
+                return buf.toByteArray();
+            } finally {
+                conn.disconnect();
+            }
+        }
+        throw new IOException("Слишком много перенаправлений");
+    }
 
     /**
      * Ресурсы API из assets-origins (сейчас это картинки постов: страница

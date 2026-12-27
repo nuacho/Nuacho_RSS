@@ -16,7 +16,7 @@ const path = require('path');
 const { parseFeed } = require('../feedParser');
 const { extractArticle, extractPreviewImage } = require('../articleExtractor');
 const { isLiveJournalUrl, fetchViaRss2Json, fetchViaAllOrigins } = require('../ljFallback');
-const { readResponseText } = require('../decodeResponse');
+const { readResponseText, decodeBody } = require('../decodeResponse');
 const db = require('./db');
 
 const PORT = Number(process.env.PORT) || 3001;
@@ -29,6 +29,7 @@ const CACHE_TTL_MS = 5 * 60 * 1000;      // кэш чужих потоков н�
 const FETCH_TIMEOUT_MS = 15 * 1000;     // таймаут запроса к потоку
 const MAX_POSTS = 100;                  // максимум постов в ответе
 const MAX_BODY_BYTES = 64 * 1024;      // лимит тела запроса
+const MAX_FEED_XML_BYTES = 8 * 1024 * 1024; // XML фида от клиента: ЖЖ-фиды с HTML легко переваливают 64 КБ
 const SESSION_COOKIE = 'rss_sess';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -134,13 +135,14 @@ function clientIp(req) {
 }
 
 /** Тело запроса как JSON (с лимитом размера) */
-function readJsonBody(req) {
+function readJsonBody(req, maxBytes) {
+  const limit = maxBytes || MAX_BODY_BYTES;
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
+      if (size > limit) {
         reject(Object.assign(new Error('Тело запроса слишком большое'), { status: 413 }));
         req.destroy();
         return;
@@ -452,6 +454,69 @@ async function handleFeedApi(req, res, url) {
     sendJson(res, 422, { error: 'Поток загружен, но постов в нём не найдено (возможно, это не RSS/Atom)' });
     return;
   }
+
+  const truncated = result.posts.length > MAX_POSTS;
+  if (truncated) result.posts = result.posts.slice(0, MAX_POSTS);
+  sendJson(res, 200, { ...result, truncated });
+}
+
+/**
+ * POST /api/feed {url, xml | xmlB64, contentType?} — разбор потока, который
+ * клиент загрузил сам. Нужен для LiveJournal: LJ блокирует IP дата-центров
+ * (этот VPS) на уровне TCP, поэтому APK тянет XML с телефона (домашний/
+ * мобильный IP не в бане) и присылает его сюда — единственная реализация
+ * parseFeed и фильтрация рекламы остаются на сервере, формат ответа
+ * полностью совпадает с GET /api/feed.
+ */
+async function handleFeedParseClient(req, res) {
+  const body = await readJsonBody(req, MAX_FEED_XML_BYTES);
+  const raw = String((body && body.url) || '').trim();
+  if (!raw) {
+    sendJson(res, 400, { error: 'Укажите ссылку на поток: {url, xml}' });
+    return;
+  }
+  let target;
+  try {
+    target = new URL(raw);
+  } catch {
+    sendJson(res, 400, { error: 'Некорректная ссылка: ' + raw });
+    return;
+  }
+  if (!/^https?:$/.test(target.protocol)) {
+    sendJson(res, 400, { error: 'Поддерживаются только http/https-ссылки' });
+    return;
+  }
+
+  // Кэш общий с GET-веткой: телефон не гоняет один и тот же ЖЖ-фид на разбор
+  // при каждом обновлении (refreshAllSources идёт по всем источникам)
+  const hit = cache.get(target.href);
+  const cached = hit && Date.now() - hit.fetchedAt < CACHE_TTL_MS;
+  let xml = cached ? hit.xml : null;
+  if (!xml) {
+    if (body.xmlB64) {
+      // Байты как есть: кодировку определит decodeBody (BOM / XML-пролог / Content-Type)
+      xml = decodeBody(Buffer.from(String(body.xmlB64), 'base64'), body.contentType || null);
+    } else if (typeof body.xml === 'string') {
+      xml = body.xml;
+    }
+  }
+  if (!xml) {
+    sendJson(res, 400, { error: 'Пустое тело потока: передайте xml или xmlB64' });
+    return;
+  }
+
+  let result;
+  try {
+    result = parseFeed(xml, target.href);
+  } catch (err) {
+    sendJson(res, 422, { error: 'Не удалось разобрать поток: ' + err.message });
+    return;
+  }
+  if (result.posts.length === 0) {
+    sendJson(res, 422, { error: 'Поток загружен, но постов в нём не найдено (возможно, это не RSS/Atom)' });
+    return;
+  }
+  if (!cached) cache.set(target.href, { xml, fetchedAt: Date.now() });
 
   const truncated = result.posts.length > MAX_POSTS;
   if (truncated) result.posts = result.posts.slice(0, MAX_POSTS);
@@ -786,6 +851,8 @@ const server = http.createServer(async (req, res) => {
       if (route === '/api/sources' && method === 'DELETE') return await handleDeleteSource(req, res, url, session);
       if (route === '/api/seen' && method === 'POST') return await handleSetSeen(req, res, session);
       if (route === '/api/feed' && method === 'GET') return await handleFeedApi(req, res, url);
+      // POST /api/feed {url, xml|xmlB64} — разбор фида, загруженного устройством (см. handleFeedParseClient)
+      if (route === '/api/feed' && method === 'POST') return await handleFeedParseClient(req, res);
       if (route === '/api/article' && method === 'GET') return await handleArticleApi(req, res, url);
       if (route === '/api/preview' && method === 'GET') return await handlePreviewApi(req, res, url);
       if (route === '/api/img' && method === 'GET') return await handleImgApi(req, res, url);

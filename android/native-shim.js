@@ -77,6 +77,23 @@
     }
   };
 
+  /* --- LiveJournal с телефона ---
+     LJ блокирует IP дата-центров (сервер rss.nuacho.top) на уровне TCP —
+     сервер такой фид сам не скачает. Внутри APK XML качает устройство
+     (домашний/мобильный IP не в бане) через AndroidBridge.fetchFeed, а
+     тот отправляет его серверу на разбор (POST /api/feed {url, xmlB64}):
+     parseFeed и фильтрация рекламы остаются на сервере, страница получает
+     обычный разобранный JSON. В браузере моста нет — ЖЖ-фиды там не
+     грузятся (CORS в обход не пустить), принято как ограничение веб-версии. */
+  function isLiveJournalUrl(raw) {
+    try {
+      var h = new URL(raw).hostname.toLowerCase();
+      return /(^|\.)(?:livejournal\.(?:com|ru)|lj\.ru)$/.test(h);
+    } catch (e) {
+      return false;
+    }
+  }
+
   window.fetch = function (input, init) {
     // Вне APK (браузер, CDP-тесты) — обычный fetch
     if (!window.AndroidBridge || typeof window.AndroidBridge.apiRequest !== 'function') {
@@ -96,6 +113,31 @@
 
     var method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
     var bodyStr = (init && typeof init.body === 'string') ? init.body : '';
+
+    // ЖЖ-фиды качает само устройство (сервер не может: LJ блокирует его IP)
+    var ljFeedUrl = (method === 'GET' && url.pathname === '/api/feed')
+      ? url.searchParams.get('url') : null;
+    if (ljFeedUrl && isLiveJournalUrl(ljFeedUrl)
+        && typeof window.AndroidBridge.fetchFeed === 'function') {
+      var ljId = nextId++;
+      return new Promise(function (resolve, reject) {
+        // Watchdog длиннее обычного: устройство само качает фид (до 15 с
+        // подключение + 30 с чтение), потом отправляет серверу на разбор
+        var timer = setTimeout(function () {
+          delete pending[ljId];
+          reject(new TypeError('Превышено время ожидания ответа от устройства'));
+        }, RESPONSE_TIMEOUT_MS + 30 * 1000);
+        pending[ljId] = { resolve: resolve, reject: reject, timer: timer };
+        try {
+          window.AndroidBridge.fetchFeed(ljId, ljFeedUrl);
+        } catch (e) {
+          clearTimeout(timer);
+          delete pending[ljId];
+          reject(new TypeError('Нативный мост недоступен: ' + e.message));
+        }
+      });
+    }
+
     var id = nextId++;
     var pathWithQuery = url.pathname + url.search;
 
